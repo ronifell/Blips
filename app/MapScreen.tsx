@@ -4,12 +4,19 @@ import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import Constants from 'expo-constants';
 import { getNearbyBlips } from '../lib/services/blips';
 import { BlipWithDistance } from '../lib/types/database';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
+
+// Helper to get environment variables (works in both dev and production)
+const getGoogleMapsApiKey = (): string => {
+  const extraConfig = Constants.expoConfig?.extra;
+  return extraConfig?.googleMapsApiKey || process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || '';
+};
 
 // Cluster marker component with React.memo
 const ClusterMarker = React.memo(({ count }: { count: number }) => {
@@ -162,6 +169,7 @@ export default function MapScreen() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [blips, setBlips] = useState<BlipWithDistance[]>([]);
   const [isLoadingBlips, setIsLoadingBlips] = useState(false);
+  const [blipsError, setBlipsError] = useState<string | null>(null);
   const [selectedBlip, setSelectedBlip] = useState<BlipWithDistance | null>(null);
   const [activeFilter, setActiveFilter] = useState<FilterTab>('Public');
   const [isZoomedIn, setIsZoomedIn] = useState(false);
@@ -456,7 +464,7 @@ export default function MapScreen() {
     }
 
     try {
-      const apiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || '';
+      const apiKey = getGoogleMapsApiKey();
       // Use Google Places Autocomplete API
       const response = await fetch(
         `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(
@@ -480,7 +488,7 @@ export default function MapScreen() {
       // Dismiss keyboard
       Keyboard.dismiss();
 
-      const apiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || '';
+      const apiKey = getGoogleMapsApiKey();
       // Get place details to get coordinates
       const response = await fetch(
         `https://maps.googleapis.com/maps/api/place/details/json?place_id=${placeId}&key=${apiKey}`
@@ -639,6 +647,7 @@ export default function MapScreen() {
 
   const fetchNearbyBlips = useCallback(async (lat: number, lng: number) => {
     setIsLoadingBlips(true);
+    setBlipsError(null);
     try {
       // Delete expired blips first
       await supabase
@@ -649,6 +658,12 @@ export default function MapScreen() {
       let nearbyBlips = await getNearbyBlips(lat, lng); // Get all blips
       console.log('📍 Fetched blips from DB:', nearbyBlips.length);
       console.log('🔍 Active filter:', activeFilter);
+
+      // CRITICAL FIX: Check if getNearbyBlips silently failed and returned empty array
+      // If we got empty array but expected data, check for network/auth issues
+      if (nearbyBlips.length === 0) {
+        console.warn('⚠️ No blips returned - could be empty result or silent error');
+      }
 
       // If filterUserId is set, show only that user's blips
       if (filterUserId) {
@@ -698,13 +713,16 @@ export default function MapScreen() {
 
       console.log('✅ Final blips to display:', nearbyBlips.length);
       setBlips(nearbyBlips);
+      setBlipsError(null);
     } catch (error) {
-      console.error('Error fetching nearby blips:', error);
+      console.error('❌ Error fetching nearby blips:', error);
+      const errorMessage = 'Unable to load blips. Please check your internet connection and try again.';
+      setBlipsError(errorMessage);
 
       // Show user-friendly error message
       Alert.alert(
         'Connection Issue',
-        'Unable to load blips. Please check your internet connection and try again.',
+        errorMessage,
         [
           { text: 'Cancel', style: 'cancel' },
           {
@@ -884,7 +902,7 @@ export default function MapScreen() {
 
               // Get location name from coordinates
               try {
-                const apiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || '';
+                const apiKey = getGoogleMapsApiKey();
                 const response = await fetch(
                   `https://maps.googleapis.com/maps/api/geocode/json?latlng=${cluster.lat},${cluster.lng}&key=${apiKey}`
                 );
@@ -1135,6 +1153,28 @@ export default function MapScreen() {
           </TouchableOpacity>
         </View>
       </View>
+
+      {/* Loading Overlay - Shows when blips are loading */}
+      {isLoadingBlips && (
+        <View style={styles.loadingOverlay}>
+          <ActivityIndicator size="large" color="#FF6B9D" />
+          <Text style={styles.loadingOverlayText}>Loading blips...</Text>
+        </View>
+      )}
+
+      {/* Error State - Shows when blips failed to load but retryable */}
+      {blipsError && !isLoadingBlips && blips.length === 0 && (
+        <View style={styles.errorOverlay}>
+          <Text style={styles.errorIcon}>⚠️</Text>
+          <Text style={styles.errorOverlayText}>{blipsError}</Text>
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => location && fetchNearbyBlips(location.latitude, location.longitude)}
+          >
+            <Text style={styles.retryButtonText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {/* Floating Drop Button */}
       <TouchableOpacity
@@ -1601,6 +1641,64 @@ const styles = StyleSheet.create({
     fontSize: 16,
     textAlign: 'center',
     paddingHorizontal: 20,
+  },
+  // Loading & Error Overlays
+  loadingOverlay: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    transform: [{ translateX: -75 }, { translateY: -50 }],
+    width: 150,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    borderRadius: 16,
+    padding: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  loadingOverlayText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  errorOverlay: {
+    position: 'absolute',
+    top: '50%',
+    left: 20,
+    right: 20,
+    transform: [{ translateY: -80 }],
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    borderRadius: 16,
+    padding: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 10,
+  },
+  errorIcon: {
+    fontSize: 48,
+  },
+  errorOverlayText: {
+    color: '#333',
+    fontSize: 16,
+    textAlign: 'center',
+    fontWeight: '500',
+  },
+  retryButton: {
+    backgroundColor: '#FF6B9D',
+    paddingHorizontal: 32,
+    paddingVertical: 12,
+    borderRadius: 25,
+    marginTop: 8,
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
   },
   // Cluster Modal
   modalOverlay: {

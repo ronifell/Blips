@@ -11,6 +11,7 @@ import {
   ActionSheetIOS,
   Platform,
   Modal,
+  ActivityIndicator,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -218,6 +219,8 @@ export default function ProfileScreen() {
   const [friendRequestSent, setFriendRequestSent] = useState(false);
   const [sortBy, setSortBy] = useState<'nearest' | 'furthest' | 'most_liked' | 'newest'>('newest');
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Log auth state
   useEffect(() => {
@@ -247,129 +250,126 @@ export default function ProfileScreen() {
 
   const loadProfileData = async () => {
     console.log('🔐 Loading profile for userId:', userId);
+    setIsLoading(true);
+    setLoadError(null);
 
-    // Load user profile
-    const { data: profileData, error: profileError } = await supabase
-      .from('users')
-      .select('*')
-      .eq('id', userId)
-      .single();
+    try {
+      // Load user profile
+      const { data: profileData, error: profileError } = await supabase
+        .from('users')
+        .select('*')
+        .eq('id', userId)
+        .single();
 
-    if (profileError) {
-      console.error('❌ Error loading profile:', profileError);
-      Alert.alert('Error', 'Failed to load profile. Please try again.');
-      return;
-    }
+      if (profileError) {
+        console.error('❌ Error loading profile:', profileError);
+        setLoadError('Failed to load profile. Please try again.');
+        Alert.alert('Error', 'Failed to load profile. Please try again.');
+        setIsLoading(false);
+        return;
+      }
 
-    if (profileData) {
-      console.log('✅ Profile loaded:', profileData.username);
-      setProfile(profileData);
-    } else {
-      console.error('❌ No profile data returned');
-      Alert.alert('Error', 'Profile not found.');
-      return;
-    }
+      if (profileData) {
+        console.log('✅ Profile loaded:', profileData.username);
+        setProfile(profileData);
+      } else {
+        console.error('❌ No profile data returned');
+        setLoadError('Profile not found.');
+        Alert.alert('Error', 'Profile not found.');
+        setIsLoading(false);
+        return;
+      }
 
-    // Load user's blips
-    const { data: blipsData, error: blipsError } = await supabase
-      .from('blips')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
+      // Load user's blips
+      const { data: blipsData, error: blipsError } = await supabase
+        .from('blips')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false });
 
-    if (blipsError) {
-      console.error('❌ Error loading blips:', blipsError);
-    }
+      if (blipsError) {
+        console.error('❌ Error loading blips:', blipsError);
+      }
 
-    if (blipsData) {
-      console.log('✅ Loaded blips:', blipsData.length);
+      if (blipsData) {
+        console.log('✅ Loaded blips:', blipsData.length);
 
-      // Set blips immediately with basic data
-      const basicBlips = blipsData.map(blip => ({
-        ...blip,
-        location_name: 'Loading...',
-        likes_count: 0,
-      }));
-      setBlips(basicBlips);
+        // Set blips immediately with location coordinates (no async needed)
+        const blipsWithLocation = blipsData.map(blip => ({
+          ...blip,
+          location_name: `${blip.latitude.toFixed(4)}, ${blip.longitude.toFixed(4)}`,
+          likes_count: 0,
+        }));
+        setBlips(blipsWithLocation);
 
-      // Load additional data in the background (non-blocking)
-      Promise.all(
-        blipsData.map(async (blip, index) => {
-          try {
-            // Get address from coordinates
-            const [location] = await Location.reverseGeocodeAsync({
-              latitude: blip.latitude,
-              longitude: blip.longitude,
-            });
-            const address = location?.street || location?.city || 'Unknown';
+        // Load likes count in the background (non-blocking, but faster without geocoding)
+        Promise.all(
+          blipsData.map(async (blip, index) => {
+            try {
+              // Get likes count only (much faster than reverse geocoding)
+              const { count } = await getBlipLikes(blip.id);
 
-            // Get likes count
-            const { count } = await getBlipLikes(blip.id);
+              // Update individual blip with likes
+              setBlips(prev => {
+                const updated = [...prev];
+                updated[index] = {
+                  ...updated[index],
+                  likes_count: count,
+                };
+                return updated;
+              });
+            } catch (error) {
+              console.error('Error loading likes:', error);
+            }
+          })
+        ).catch(err => console.error('Error in background loading:', err));
+      }
 
-            // Update individual blip
-            setBlips(prev => {
-              const updated = [...prev];
-              updated[index] = {
-                ...updated[index],
-                location_name: address,
-                likes_count: count,
-              };
-              return updated;
-            });
-          } catch (error) {
-            console.error('Error loading blip data:', error);
-            // Update with fallback values
-            setBlips(prev => {
-              const updated = [...prev];
-              updated[index] = {
-                ...updated[index],
-                location_name: 'Unknown',
-                likes_count: 0,
-              };
-              return updated;
-            });
-          }
-        })
-      ).catch(err => console.error('Error in background loading:', err));
-    }
-
-    // Load followers count
-    const { count: followersCount } = await supabase
-      .from('followers')
-      .select('*', { count: 'exact', head: true })
-      .eq('following_id', userId);
-
-    setFollowersCount(followersCount || 0);
-
-    // Load friends count (following count)
-    const { count: friendsCount } = await supabase
-      .from('followers')
-      .select('*', { count: 'exact', head: true })
-      .eq('follower_id', userId);
-
-    setFriendsCount(friendsCount || 0);
-
-    // Check if current user follows this profile
-    if (currentUser) {
-      const { data: followData } = await supabase
+      // Load followers count
+      const { count: followersCount } = await supabase
         .from('followers')
-        .select('id')
-        .eq('follower_id', currentUser.id)
-        .eq('following_id', userId)
-        .single();
+        .select('*', { count: 'exact', head: true })
+        .eq('following_id', userId);
 
-      setIsFollowing(!!followData);
+      setFollowersCount(followersCount || 0);
 
-      // Check if friend request was sent
-      const { data: friendRequestData } = await supabase
-        .from('friend_requests')
-        .select('id')
-        .eq('sender_id', currentUser.id)
-        .eq('receiver_id', userId)
-        .eq('status', 'pending')
-        .single();
+      // Load friends count (following count)
+      const { count: friendsCount } = await supabase
+        .from('followers')
+        .select('*', { count: 'exact', head: true })
+        .eq('follower_id', userId);
 
-      setFriendRequestSent(!!friendRequestData);
+      setFriendsCount(friendsCount || 0);
+
+      // Check if current user follows this profile
+      if (currentUser) {
+        const { data: followData } = await supabase
+          .from('followers')
+          .select('id')
+          .eq('follower_id', currentUser.id)
+          .eq('following_id', userId)
+          .single();
+
+        setIsFollowing(!!followData);
+
+        // Check if friend request was sent
+        const { data: friendRequestData } = await supabase
+          .from('friend_requests')
+          .select('id')
+          .eq('sender_id', currentUser.id)
+          .eq('receiver_id', userId)
+          .eq('status', 'pending')
+          .single();
+
+        setFriendRequestSent(!!friendRequestData);
+      }
+
+      // CRITICAL FIX: Always set isLoading to false when done
+      setIsLoading(false);
+    } catch (error) {
+      console.error('❌ Unexpected error loading profile:', error);
+      setLoadError('An unexpected error occurred. Please try again.');
+      setIsLoading(false);
     }
   };
 
@@ -649,10 +649,48 @@ export default function ProfileScreen() {
     return blipsCopy;
   }, [blips, sortBy, userLocation]);
 
-  if (!profile) {
+  // Show loading state with proper UI
+  if (isLoading) {
     return (
       <View style={styles.container}>
-        <Text style={styles.loadingText}>Loading...</Text>
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
+            <Text style={styles.backIcon}>←</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Profile</Text>
+          <View style={styles.menuButton} />
+        </View>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#FF6B9D" />
+          <Text style={styles.loadingText}>Loading profile...</Text>
+        </View>
+      </View>
+    );
+  }
+
+  // Show error state with retry option
+  if (loadError || !profile) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
+            <Text style={styles.backIcon}>←</Text>
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Profile</Text>
+          <View style={styles.menuButton} />
+        </View>
+        <View style={styles.errorContainer}>
+          <Text style={styles.errorIcon}>⚠️</Text>
+          <Text style={styles.errorText}>
+            {loadError || 'Profile not found'}
+          </Text>
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => loadProfileData()}
+          >
+            <Text style={styles.retryButtonText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   }
@@ -1253,11 +1291,44 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingBottom: 12,
   },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 16,
+  },
   loadingText: {
     color: '#333',
     fontSize: 16,
+    fontWeight: '500',
+  },
+  errorContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 40,
+    gap: 16,
+  },
+  errorIcon: {
+    fontSize: 64,
+  },
+  errorText: {
+    color: '#666',
+    fontSize: 16,
     textAlign: 'center',
-    marginTop: 100,
+    lineHeight: 24,
+  },
+  retryButton: {
+    backgroundColor: '#FF6B9D',
+    paddingHorizontal: 32,
+    paddingVertical: 14,
+    borderRadius: 25,
+    marginTop: 8,
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
   },
   previewContainer: {
     flex: 1,

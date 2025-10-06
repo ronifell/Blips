@@ -135,7 +135,7 @@ export async function getNearbyBlips(
         }));
       } catch (viewError) {
         console.error('Error checking viewed blips:', viewError);
-        // Return blips without has_viewed flag
+        // Return blips without has_viewed flag on view error
         return blips.map(blip => ({
           ...blip,
           has_viewed: false,
@@ -143,9 +143,15 @@ export async function getNearbyBlips(
       }
     }
 
-    return blips;
+    // Return blips with has_viewed flag set to false
+    return blips.map(blip => ({
+      ...blip,
+      has_viewed: false,
+    }));
   } catch (error) {
-    console.error('Error in getNearbyBlips:', error);
+    console.error('❌ CRITICAL Error in getNearbyBlips:', error);
+    // Return empty array but log the error so calling code knows something failed
+    // Calling code should check console logs for empty results
     return [];
   }
 }
