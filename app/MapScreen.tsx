@@ -177,6 +177,18 @@ export default function MapScreen() {
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
   const [userAvatar, setUserAvatar] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [showDebug, setShowDebug] = useState(true);
+
+  // DEBUG: Check what config is actually loaded
+  const debugConfig = useMemo(() => {
+    const extraConfig = Constants.expoConfig?.extra;
+    return {
+      supabaseUrl: extraConfig?.supabaseUrl?.substring(0, 30) || 'MISSING',
+      supabaseKey: extraConfig?.supabaseAnonKey?.substring(0, 20) || 'MISSING',
+      mapsKey: extraConfig?.googleMapsApiKey?.substring(0, 20) || 'MISSING',
+      buildNumber: Constants.expoConfig?.ios?.buildNumber || 'unknown',
+    };
+  }, []);
   const [searchResults, setSearchResults] = useState<any[]>([]);
   const [showSearchResults, setShowSearchResults] = useState(false);
   const searchInputRef = useRef<TextInput>(null);
@@ -1242,6 +1254,39 @@ export default function MapScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* DEBUG PANEL - Shows what config is actually loaded */}
+      {showDebug && (
+        <View style={{
+          position: 'absolute',
+          top: 100,
+          left: 20,
+          right: 20,
+          backgroundColor: 'rgba(0,0,0,0.9)',
+          padding: 16,
+          borderRadius: 12,
+          zIndex: 9999,
+        }}>
+          <TouchableOpacity
+            onPress={() => setShowDebug(false)}
+            style={{position: 'absolute', top: 8, right: 8, padding: 4}}
+          >
+            <Text style={{color: '#fff', fontSize: 18}}>✕</Text>
+          </TouchableOpacity>
+          <Text style={{color: '#fff', fontWeight: 'bold', marginBottom: 12, fontSize: 16}}>
+            DEBUG - Build {debugConfig.buildNumber}
+          </Text>
+          <Text style={{color: '#fff', fontSize: 12, fontFamily: 'monospace'}}>
+            Supabase URL:{'\n'}{debugConfig.supabaseUrl}...
+          </Text>
+          <Text style={{color: '#fff', fontSize: 12, fontFamily: 'monospace', marginTop: 8}}>
+            Supabase Key:{'\n'}{debugConfig.supabaseKey}...
+          </Text>
+          <Text style={{color: '#fff', fontSize: 12, fontFamily: 'monospace', marginTop: 8}}>
+            Maps Key:{'\n'}{debugConfig.mapsKey}...
+          </Text>
+        </View>
+      )}
     </View>
   );
 }
