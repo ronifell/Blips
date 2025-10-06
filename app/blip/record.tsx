@@ -1,0 +1,663 @@
+import React, { useState, useRef, useEffect } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, Modal } from 'react-native';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import { Video, ResizeMode } from 'expo-av';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import * as Location from 'expo-location';
+import { uploadVideo } from '../../lib/services/storage';
+import { createBlip } from '../../lib/services/blips';
+import { supabase } from '../../lib/supabase';
+
+export default function RecordScreen() {
+  const router = useRouter();
+  const [permission, requestPermission] = useCameraPermissions();
+  const [isRecording, setIsRecording] = useState(false);
+  const [videoUri, setVideoUri] = useState<string | null>(null);
+  const [recordingTime, setRecordingTime] = useState(0);
+  const [isUploading, setIsUploading] = useState(false);
+  const [facing, setFacing] = useState<'back' | 'front'>('back');
+  const [zoom, setZoom] = useState(0);
+  const [selectedPrivacy, setSelectedPrivacy] = useState<'public' | 'friends_only' | null>(null);
+  const [showPostOptionsModal, setShowPostOptionsModal] = useState(false);
+  const cameraRef = useRef<CameraView>(null);
+  const videoRef = useRef<Video>(null);
+  const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const isRecordingRef = useRef(false);
+  const startY = useRef(0);
+  const lastTap = useRef<number>(0);
+
+  // Request camera and microphone permissions immediately on mount
+  useEffect(() => {
+    (async () => {
+      if (!permission?.granted) {
+        await requestPermission();
+      }
+    })();
+  }, []);
+
+  const startRecording = async () => {
+    if (!cameraRef.current || isRecordingRef.current) return;
+
+    try {
+      isRecordingRef.current = true;
+      setIsRecording(true);
+      setRecordingTime(0);
+
+      // Start timer
+      timerRef.current = setInterval(() => {
+        setRecordingTime((prev) => {
+          if (prev >= 19) {
+            stopRecording();
+            return 20;
+          }
+          return prev + 1;
+        });
+      }, 1000);
+
+      const video = await cameraRef.current.recordAsync({
+        maxDuration: 20,
+      });
+
+      if (video) {
+        setVideoUri(video.uri);
+      }
+    } catch (error) {
+      console.error('Error recording video:', error);
+      Alert.alert('Error', 'Failed to record video');
+      isRecordingRef.current = false;
+      setIsRecording(false);
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+      }
+    }
+  };
+
+  const stopRecording = async () => {
+    if (!cameraRef.current || !isRecordingRef.current) return;
+
+    try {
+      await cameraRef.current.stopRecording();
+      isRecordingRef.current = false;
+      setIsRecording(false);
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+      }
+    } catch (error) {
+      console.error('Error stopping recording:', error);
+    }
+  };
+
+  const handlePressIn = (evt: any) => {
+    startY.current = evt.nativeEvent.pageY;
+    startRecording();
+  };
+
+  const handlePressOut = () => {
+    stopRecording();
+    setZoom(0);
+  };
+
+  const handleTouchMove = (evt: any) => {
+    if (!isRecordingRef.current) return;
+    const deltaY = startY.current - evt.nativeEvent.pageY;
+    const zoomLevel = Math.max(0, Math.min(1, deltaY / 500));
+    setZoom(zoomLevel);
+  };
+
+  const handleScreenDoubleTap = () => {
+    const now = Date.now();
+    const DOUBLE_TAP_DELAY = 300;
+
+    if (now - lastTap.current < DOUBLE_TAP_DELAY && isRecordingRef.current) {
+      // Flip camera while recording
+      setFacing(current => (current === 'back' ? 'front' : 'back'));
+      lastTap.current = 0;
+    } else {
+      lastTap.current = now;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+      }
+      // Unload video when component unmounts for proper memory cleanup
+      if (videoRef.current) {
+        videoRef.current.unloadAsync().catch(() => {});
+      }
+    };
+  }, []);
+
+  if (!permission) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.text}>Requesting camera permission...</Text>
+      </View>
+    );
+  }
+
+  if (!permission.granted) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.text}>Camera permission is required</Text>
+        <TouchableOpacity style={styles.button} onPress={requestPermission}>
+          <Text style={styles.buttonText}>Grant Permission</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  const handleRetake = () => {
+    setVideoUri(null);
+    setRecordingTime(0);
+    setSelectedPrivacy(null);
+  };
+
+  const handlePrivacySelection = (privacy: 'public' | 'friends_only') => {
+    setSelectedPrivacy(privacy);
+    setShowPostOptionsModal(true);
+  };
+
+  const handleScheduleForLater = async () => {
+    if (!videoUri || !selectedPrivacy) return;
+
+    // Pause video before navigating
+    if (videoRef.current) {
+      await videoRef.current.pauseAsync();
+    }
+
+    setShowPostOptionsModal(false);
+    router.push({
+      pathname: '/blip/schedule',
+      params: {
+        videoUri,
+        recordingTime: recordingTime.toString(),
+        visibility: selectedPrivacy,
+      },
+    });
+  };
+
+  const handlePostNow = async () => {
+    if (!videoUri || !selectedPrivacy) return;
+
+    // Pause video before uploading
+    if (videoRef.current) {
+      await videoRef.current.pauseAsync();
+    }
+
+    setIsUploading(true);
+
+    try {
+      console.log('Starting post process...');
+
+      // Check if user is authenticated
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (!user) {
+        Alert.alert('Authentication Required', 'Please sign in to upload blips.');
+        setIsUploading(false);
+        setShowPostOptionsModal(false);
+        return;
+      }
+
+      console.log('User authenticated:', user.id);
+
+      // Request location permission
+      const { status } = await Location.requestForegroundPermissionsAsync();
+
+      if (status !== 'granted') {
+        Alert.alert('Permission Denied', 'Location permission is required to post blips.');
+        setIsUploading(false);
+        setShowPostOptionsModal(false);
+        return;
+      }
+
+      console.log('Getting location...');
+      // Get current location
+      const location = await Location.getCurrentPositionAsync({});
+      console.log('Location obtained:', location.coords.latitude, location.coords.longitude);
+
+      console.log('Starting video upload...');
+      // Upload video to Supabase Storage with compression and thumbnail generation
+      // Add timeout to entire upload process
+      const uploadPromise = uploadVideo(videoUri, user.id);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('Upload timed out after 2 minutes')), 120000);
+      });
+
+      const { videoUrl, thumbnailUrl } = await Promise.race([uploadPromise, timeoutPromise]);
+      console.log('Video uploaded successfully');
+
+      console.log('Creating blip in database...');
+      // Save blip to database with visibility
+      await createBlip({
+        video_url: videoUrl,
+        thumbnail_url: thumbnailUrl,
+        latitude: location.coords.latitude,
+        longitude: location.coords.longitude,
+        duration: recordingTime,
+        visibility: selectedPrivacy,
+        is_scheduled: false,
+      });
+
+      console.log('Blip created successfully, navigating home...');
+      // Navigate back to home screen - the map will auto-refresh via useFocusEffect
+      router.replace('/(tabs)');
+    } catch (error) {
+      console.error('Error uploading blip:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+      Alert.alert('Upload Failed', `Failed to upload blip: ${errorMessage}\n\nPlease try again.`);
+      setIsUploading(false);
+      setShowPostOptionsModal(false);
+    }
+  };
+
+  const toggleCameraFacing = () => {
+    // Don't flip if recording - use double tap instead
+    if (isRecordingRef.current) return;
+    setFacing(current => (current === 'back' ? 'front' : 'back'));
+  };
+
+  if (videoUri) {
+    return (
+      <View style={styles.container}>
+        <Video
+          ref={videoRef}
+          source={{ uri: videoUri }}
+          style={styles.video}
+          useNativeControls
+          resizeMode={ResizeMode.CONTAIN}
+          isLooping
+          shouldPlay
+        />
+
+        {/* Back Button */}
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={handleRetake}
+          disabled={isUploading}
+        >
+          <Text style={styles.backButtonText}>← Back</Text>
+        </TouchableOpacity>
+
+        {/* Privacy Selection Buttons */}
+        <View style={styles.previewControls}>
+          <TouchableOpacity
+            style={[styles.button, styles.friendsButton]}
+            onPress={() => handlePrivacySelection('friends_only')}
+            disabled={isUploading}
+          >
+            <Text style={styles.buttonText}>Friends Only</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.button, styles.publicButton]}
+            onPress={() => handlePrivacySelection('public')}
+            disabled={isUploading}
+          >
+            <Text style={styles.buttonText}>Post Public</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Post Options Modal */}
+        <Modal
+          visible={showPostOptionsModal}
+          transparent={true}
+          animationType="slide"
+          onRequestClose={() => setShowPostOptionsModal(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalContent}>
+              <Text style={styles.modalTitle}>When to Post?</Text>
+
+              {/* Schedule Button */}
+              <TouchableOpacity
+                style={styles.scheduleButton}
+                onPress={handleScheduleForLater}
+              >
+                <Text style={styles.scheduleButtonIcon}>🕐</Text>
+                <Text style={styles.scheduleButtonText}>Schedule for Later</Text>
+              </TouchableOpacity>
+
+              <Text style={styles.modalDivider}>OR</Text>
+
+              {/* Post Now Button */}
+              <TouchableOpacity
+                style={styles.postNowButton}
+                onPress={handlePostNow}
+                disabled={isUploading}
+              >
+                {isUploading ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.postNowButtonText}>Post Now</Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.cancelButton}
+                onPress={() => setShowPostOptionsModal(false)}
+              >
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <CameraView
+        style={styles.camera}
+        ref={cameraRef}
+        mode="video"
+        facing={facing}
+        zoom={zoom}
+      />
+
+      <View style={styles.touchBlocker} pointerEvents="box-none">
+        <TouchableOpacity
+          activeOpacity={1}
+          onPress={handleScreenDoubleTap}
+          style={styles.doubleTapArea}
+        >
+          {isRecording && (
+            <View style={styles.recordingIndicator} pointerEvents="none">
+              <View style={styles.recordingDot} />
+              <Text style={styles.recordingText}>
+                Recording: {recordingTime}s / 20s
+              </Text>
+            </View>
+          )}
+
+          {zoom > 0 && (
+            <View style={styles.zoomIndicator} pointerEvents="none">
+              <Text style={styles.zoomText}>{(zoom * 10).toFixed(1)}x</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+
+        <View
+          style={styles.controls}
+          onStartShouldSetResponder={() => true}
+          onMoveShouldSetResponder={() => true}
+          onResponderGrant={handlePressIn}
+          onResponderMove={handleTouchMove}
+          onResponderRelease={handlePressOut}
+        >
+          <View style={styles.recordButton}>
+            <View style={[styles.recordButtonInner, isRecording && styles.recordingActive]} />
+          </View>
+        </View>
+
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => router.back()}
+        >
+          <Text style={styles.backButtonText}>Back</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.flipButton}
+          onPress={toggleCameraFacing}
+        >
+          <Text style={styles.flipButtonText}>🔄</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
+  touchBlocker: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  doubleTapArea: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 150,
+  },
+  text: {
+    color: '#fff',
+    fontSize: 18,
+    textAlign: 'center',
+  },
+  camera: {
+    flex: 1,
+  },
+  video: {
+    flex: 1,
+  },
+  recordingIndicator: {
+    position: 'absolute',
+    top: 60,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  recordingDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#ff0000',
+    marginRight: 8,
+  },
+  recordingText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  controls: {
+    position: 'absolute',
+    bottom: 20,
+    alignSelf: 'center',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  recordButton: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: '#fff',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 4,
+    borderColor: '#000',
+  },
+  recordButtonInner: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: '#ff0000',
+  },
+  recordingActive: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+  },
+  backButton: {
+    position: 'absolute',
+    top: 60,
+    left: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 20,
+  },
+  backButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  previewControls: {
+    position: 'absolute',
+    bottom: 40,
+    left: 20,
+    right: 20,
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    gap: 16,
+  },
+  button: {
+    flex: 1,
+    paddingVertical: 16,
+    paddingHorizontal: 24,
+    borderRadius: 25,
+    alignItems: 'center',
+  },
+  friendsButton: {
+    backgroundColor: '#4CAF50',
+  },
+  publicButton: {
+    backgroundColor: '#2196F3',
+  },
+  buttonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  postNowButton: {
+    backgroundColor: '#2196F3',
+    borderRadius: 16,
+    padding: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  postNowButtonText: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  flipButton: {
+    position: 'absolute',
+    top: 60,
+    right: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  flipButtonText: {
+    fontSize: 24,
+  },
+  zoomIndicator: {
+    position: 'absolute',
+    top: 120,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  zoomText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    justifyContent: 'flex-end',
+  },
+  modalContent: {
+    backgroundColor: '#1C1C1E',
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 24,
+    paddingBottom: 40,
+  },
+  modalTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#fff',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  modalSubtitle: {
+    fontSize: 16,
+    color: '#999',
+    textAlign: 'center',
+    marginBottom: 24,
+  },
+  privacyButtons: {
+    flexDirection: 'row',
+    gap: 12,
+    marginBottom: 20,
+  },
+  privacyButton: {
+    flex: 1,
+    backgroundColor: '#2C2C2E',
+    borderRadius: 16,
+    padding: 20,
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  privacyButtonIcon: {
+    fontSize: 40,
+    marginBottom: 8,
+  },
+  privacyButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#fff',
+    marginBottom: 4,
+  },
+  privacyButtonSubtext: {
+    fontSize: 12,
+    color: '#999',
+  },
+  modalDivider: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#666',
+    textAlign: 'center',
+    marginVertical: 16,
+  },
+  scheduleButton: {
+    backgroundColor: '#FF6B9D',
+    borderRadius: 16,
+    padding: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  scheduleButtonIcon: {
+    fontSize: 24,
+    marginRight: 8,
+  },
+  scheduleButtonText: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  cancelButton: {
+    padding: 16,
+    alignItems: 'center',
+  },
+  cancelButtonText: {
+    fontSize: 16,
+    color: '#999',
+  },
+});
