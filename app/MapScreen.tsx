@@ -660,14 +660,22 @@ export default function MapScreen() {
   const fetchNearbyBlips = useCallback(async (lat: number, lng: number) => {
     setIsLoadingBlips(true);
     setBlipsError(null);
+
+    // Add timeout to prevent infinite loading
+    const timeoutId = setTimeout(() => {
+      setBlipsError('Request timed out. Please check your connection and try again.');
+      setIsLoadingBlips(false);
+    }, 15000); // 15 second timeout
+
     try {
-      // Delete expired blips first
-      await supabase
-        .from('blips')
-        .delete()
-        .lte('delete_at', new Date().toISOString());
+      // Skip DELETE query - it might be causing hangs
+      // await supabase
+      //   .from('blips')
+      //   .delete()
+      //   .lte('delete_at', new Date().toISOString());
 
       let nearbyBlips = await getNearbyBlips(lat, lng); // Get all blips
+      clearTimeout(timeoutId); // Clear timeout if successful
       console.log('📍 Fetched blips from DB:', nearbyBlips.length);
       console.log('🔍 Active filter:', activeFilter);
 
@@ -727,6 +735,7 @@ export default function MapScreen() {
       setBlips(nearbyBlips);
       setBlipsError(null);
     } catch (error) {
+      clearTimeout(timeoutId); // Clear timeout on error
       console.error('❌ Error fetching nearby blips:', error);
       const errorMessage = 'Unable to load blips. Please check your internet connection and try again.';
       setBlipsError(errorMessage);
@@ -744,6 +753,7 @@ export default function MapScreen() {
         ]
       );
     } finally {
+      clearTimeout(timeoutId); // Always clear timeout
       setIsLoadingBlips(false);
     }
   }, [activeFilter, filterUserId, user]);
