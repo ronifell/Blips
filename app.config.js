@@ -1,8 +1,8 @@
 export default ({ config }) => {
-  // Read environment variables (these come from eas.json during EAS builds)
-  const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
-  const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
-  const googleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
+  // TEMPORARY: Hardcoding values to test if the issue is with env var loading or something else
+  const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || "https://obtsdsztblemlbvcrcdy.supabase.co";
+  const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9idHNkc3p0YmxlbWxidmNyY2R5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTk2MDMwMjcsImV4cCI6MjA3NTE3OTAyN30.j0OJw4QuRRnbGvNj8rQ40OV8gZgGaahSP-I2MB6c8nQ";
+  const googleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || "AIzaSyA3ctp1Waczjq5VJZp-rO0I1eRa916I_8s";
 
   // Log what we're getting (for debugging builds)
   console.log('🔧 [app.config.js] Building with env vars:');
@@ -27,7 +27,7 @@ export default ({ config }) => {
       ios: {
         supportsTablet: true,
         bundleIdentifier: "com.blipss.app",
-        buildNumber: "12",
+        buildNumber: "13",
         config: {
           googleMapsApiKey: googleMapsApiKey
         },
