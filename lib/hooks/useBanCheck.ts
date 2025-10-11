@@ -18,9 +18,11 @@ export function useBanCheck() {
 
   useEffect(() => {
     let subscription: any;
+    let authListener: any;
 
     const checkBanStatus = async () => {
       try {
+        setIsChecking(true);
         // Get current user
         const {
           data: { user },
@@ -29,7 +31,7 @@ export function useBanCheck() {
         if (!user) {
           setBanStatus({ isBanned: false, userId: null, username: null });
           setIsChecking(false);
-          return;
+          return null;
         }
 
         // Check if user is banned
@@ -42,7 +44,7 @@ export function useBanCheck() {
         if (error) {
           logger.error('Error checking ban status:', error);
           setIsChecking(false);
-          return;
+          return null;
         }
 
         if (userData) {
@@ -59,34 +61,34 @@ export function useBanCheck() {
         }
 
         setIsChecking(false);
+        return user.id;
       } catch (error) {
         logger.error('Error in ban check:', error);
         setIsChecking(false);
+        return null;
       }
     };
 
-    const setupRealtimeSubscription = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (!user) {
-        logger.warn('No user found for realtime subscription');
-        return;
+    const setupRealtimeSubscription = async (userId: string) => {
+      // Cleanup existing subscription first
+      if (subscription) {
+        logger.log('🔴 Cleaning up old subscription');
+        await subscription.unsubscribe();
+        subscription = null;
       }
 
-      logger.log('🔴 Setting up realtime ban detection for user:', user.id);
+      logger.log('🔴 Setting up realtime ban detection for user:', userId);
 
       // Subscribe to real-time changes on the user's ban status
       subscription = supabase
-        .channel('user_ban_changes')
+        .channel(`user_ban_changes_${userId}`)
         .on(
           'postgres_changes',
           {
             event: 'UPDATE',
             schema: 'public',
             table: 'users',
-            filter: `id=eq.${user.id}`,
+            filter: `id=eq.${userId}`,
           },
           (payload) => {
             logger.log('🔴 REALTIME: Ban status changed!', payload);
@@ -96,14 +98,14 @@ export function useBanCheck() {
               logger.log('🚫 REALTIME: User was just banned!');
               setBanStatus({
                 isBanned: true,
-                userId: user.id,
+                userId: userId,
                 username: newData.username,
               });
             } else {
               logger.log('✅ REALTIME: User was unbanned!');
               setBanStatus({
                 isBanned: false,
-                userId: user.id,
+                userId: userId,
                 username: newData.username,
               });
             }
@@ -114,16 +116,51 @@ export function useBanCheck() {
         });
     };
 
-    // Initial check
-    checkBanStatus();
+    const initialize = async () => {
+      // Initial check
+      const userId = await checkBanStatus();
 
-    // Setup real-time subscription
-    setupRealtimeSubscription();
+      // Setup real-time subscription if user exists
+      if (userId) {
+        await setupRealtimeSubscription(userId);
+      }
+    };
+
+    // Listen for auth state changes
+    const { data: authListenerData } = supabase.auth.onAuthStateChange(async (event, session) => {
+      logger.log('🔐 Auth state changed:', event);
+
+      if (event === 'SIGNED_IN' && session?.user) {
+        // User just signed in, set up ban check and subscription
+        logger.log('🔐 User signed in, setting up ban monitoring');
+        const userId = await checkBanStatus();
+        if (userId) {
+          await setupRealtimeSubscription(userId);
+        }
+      } else if (event === 'SIGNED_OUT') {
+        // User signed out, cleanup
+        logger.log('🔐 User signed out, cleaning up');
+        setBanStatus({ isBanned: false, userId: null, username: null });
+        setIsChecking(false);
+        if (subscription) {
+          await subscription.unsubscribe();
+          subscription = null;
+        }
+      }
+    });
+
+    authListener = authListenerData;
+
+    // Initialize on mount
+    initialize();
 
     // Cleanup
     return () => {
       if (subscription) {
         subscription.unsubscribe();
+      }
+      if (authListener) {
+        authListener.subscription.unsubscribe();
       }
     };
   }, []);
