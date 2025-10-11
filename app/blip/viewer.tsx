@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, StyleSheet, TouchableOpacity, Text, Image, Alert, ActionSheetIOS, Platform, Modal, TextInput, ScrollView, ActivityIndicator } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Text, Image, Alert, ActionSheetIOS, Platform, Modal, TextInput, ScrollView, ActivityIndicator, KeyboardAvoidingView } from 'react-native';
 import { Video, ResizeMode } from 'expo-av';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { incrementBlipViews, toggleLike, getBlipLikes, deleteBlip, updateBlip } from '../../lib/services/blips';
@@ -587,57 +587,75 @@ export default function BlipViewer() {
         animationType="slide"
         onRequestClose={() => setShowReportModal(false)}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Why are you reporting this blip?</Text>
-
-            {/* Reason Picker */}
-            <View style={styles.pickerContainer}>
-              <Picker
-                selectedValue={reportReason}
-                onValueChange={(value) => setReportReason(value)}
-                style={styles.picker}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1 }}
+        >
+          <TouchableOpacity
+            activeOpacity={1}
+            style={styles.modalOverlay}
+            onPress={() => setShowReportModal(false)}
+          >
+            <TouchableOpacity activeOpacity={1} onPress={(e) => e.stopPropagation()}>
+              <ScrollView
+                contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }}
+                keyboardShouldPersistTaps="handled"
               >
-                <Picker.Item label="Bullying or Harassment" value="Bullying or Harassment" />
-                <Picker.Item label="Nudity or Graphic Content" value="Nudity or Graphic Content" />
-                <Picker.Item label="Privacy Concerns" value="Privacy Concerns" />
-                <Picker.Item label="Other" value="Other" />
-              </Picker>
-            </View>
+                <View style={styles.modalContent}>
+                  <Text style={styles.modalTitle}>Why are you reporting this blip?</Text>
 
-            {/* Details Text Input */}
-            <Text style={styles.detailsLabel}>Add any other details:</Text>
-            <TextInput
-              style={styles.detailsInput}
-              multiline
-              numberOfLines={4}
-              placeholder="Provide additional context..."
-              value={reportDetails}
-              onChangeText={setReportDetails}
-              placeholderTextColor="#999"
-            />
+                  {/* Reason Picker */}
+                  <Text style={styles.detailsLabel}>Reason:</Text>
+                  <View style={styles.pickerContainer}>
+                    <Picker
+                      selectedValue={reportReason}
+                      onValueChange={(value) => setReportReason(value)}
+                      style={styles.picker}
+                      itemStyle={styles.pickerItem}
+                    >
+                      <Picker.Item label="Bullying or Harassment" value="Bullying or Harassment" />
+                      <Picker.Item label="Nudity or Graphic Content" value="Nudity or Graphic Content" />
+                      <Picker.Item label="Privacy Concerns" value="Privacy Concerns" />
+                      <Picker.Item label="Other" value="Other" />
+                    </Picker>
+                  </View>
 
-            {/* Buttons */}
-            <View style={styles.modalButtons}>
-              <TouchableOpacity
-                style={[styles.modalButton, styles.cancelButton]}
-                onPress={() => {
-                  setShowReportModal(false);
-                  setReportDetails('');
-                  setReportReason('Bullying or Harassment');
-                }}
-              >
-                <Text style={styles.cancelButtonText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modalButton, styles.submitButton]}
-                onPress={handleSubmitReport}
-              >
-                <Text style={styles.submitButtonText}>Submit</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
+                  {/* Details Text Input */}
+                  <Text style={styles.detailsLabel}>Add any other details:</Text>
+                  <TextInput
+                    style={styles.detailsInput}
+                    multiline
+                    numberOfLines={4}
+                    placeholder="Provide additional context..."
+                    value={reportDetails}
+                    onChangeText={setReportDetails}
+                    placeholderTextColor="#999"
+                  />
+
+                  {/* Buttons */}
+                  <View style={styles.modalButtons}>
+                    <TouchableOpacity
+                      style={[styles.modalButton, styles.cancelButton]}
+                      onPress={() => {
+                        setShowReportModal(false);
+                        setReportDetails('');
+                        setReportReason('Bullying or Harassment');
+                      }}
+                    >
+                      <Text style={styles.cancelButtonText}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.modalButton, styles.submitButton]}
+                      onPress={handleSubmitReport}
+                    >
+                      <Text style={styles.submitButtonText}>Submit</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </ScrollView>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -855,9 +873,16 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     marginBottom: 16,
     backgroundColor: '#F5F5F5',
+    overflow: 'hidden',
   },
   picker: {
-    height: 50,
+    height: Platform.OS === 'ios' ? 150 : 50,
+    width: '100%',
+  },
+  pickerItem: {
+    height: 150,
+    fontSize: 16,
+    color: '#333',
   },
   detailsLabel: {
     fontSize: 14,
