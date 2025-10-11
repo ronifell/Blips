@@ -263,6 +263,10 @@ export default function ProfileScreen() {
   const [reportReason, setReportReason] = useState<'Fake account' | 'Impersonating' | 'Inappropriate posts' | 'Other' | null>(null);
   const [reportDetails, setReportDetails] = useState('');
 
+  // Edit display name modal state (for Android)
+  const [showEditDisplayNameModal, setShowEditDisplayNameModal] = useState(false);
+  const [newDisplayName, setNewDisplayName] = useState('');
+
   // Log auth state
   useEffect(() => {
     logger.log('🔐 Current user:', currentUser?.id);
@@ -655,20 +659,78 @@ export default function ProfileScreen() {
     }
   };
 
+  const handleEditDisplayName = () => {
+    if (!currentUser || !profile) return;
+
+    if (Platform.OS === 'ios') {
+      // iOS: Use Alert.prompt
+      Alert.prompt(
+        'Edit Display Name',
+        'Enter a new display name:',
+        [
+          {
+            text: 'Cancel',
+            style: 'cancel',
+          },
+          {
+            text: 'Save',
+            onPress: async (displayName) => {
+              await saveDisplayName(displayName || '');
+            },
+          },
+        ],
+        'plain-text',
+        profile.display_name || profile.username
+      );
+    } else {
+      // Android: Show modal
+      setNewDisplayName(profile.display_name || profile.username);
+      setShowEditDisplayNameModal(true);
+    }
+  };
+
+  const saveDisplayName = async (displayName: string) => {
+    if (!currentUser) return;
+
+    if (!displayName || displayName.trim() === '') {
+      Alert.alert('Error', 'Display name cannot be empty.');
+      return;
+    }
+
+    try {
+      const { error } = await supabase
+        .from('users')
+        .update({ display_name: displayName.trim() })
+        .eq('id', currentUser.id);
+
+      if (error) throw error;
+
+      // Reload profile to show updated display name
+      await loadProfileData();
+      Alert.alert('Success', 'Display name updated!');
+      setShowEditDisplayNameModal(false);
+    } catch (error) {
+      logger.error('Error updating display name:', error);
+      Alert.alert('Error', 'Failed to update display name. Please try again.');
+    }
+  };
+
   const handleMenuPress = () => {
     const isOwnProfile = currentUser?.id === userId;
 
     if (Platform.OS === 'ios') {
       if (isOwnProfile) {
-        // Own profile - show Log Out
+        // Own profile - show Edit Display Name and Log Out
         ActionSheetIOS.showActionSheetWithOptions(
           {
-            options: ['Cancel', 'Log Out'],
-            destructiveButtonIndex: 1,
+            options: ['Cancel', 'Edit Display Name', 'Log Out'],
+            destructiveButtonIndex: 2,
             cancelButtonIndex: 0,
           },
           async (buttonIndex) => {
             if (buttonIndex === 1) {
+              handleEditDisplayName();
+            } else if (buttonIndex === 2) {
               await handleLogout();
             }
           }
@@ -696,6 +758,10 @@ export default function ProfileScreen() {
           'Choose an option',
           [
             { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Edit Display Name',
+              onPress: handleEditDisplayName,
+            },
             {
               text: 'Log Out',
               style: 'destructive',
@@ -1201,11 +1267,56 @@ export default function ProfileScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Edit Display Name Modal (Android) */}
+      <Modal
+        visible={showEditDisplayNameModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowEditDisplayNameModal(false)}
+      >
+        <View style={styles.reportModalOverlay}>
+          <View style={styles.reportModalContent}>
+            <View style={styles.reportModalHeader}>
+              <Text style={styles.reportModalTitle}>Edit Display Name</Text>
+              <TouchableOpacity
+                style={styles.reportModalClose}
+                onPress={() => setShowEditDisplayNameModal(false)}
+              >
+                <Text style={styles.reportModalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ paddingVertical: 20 }}>
+              <Text style={styles.reportLabel}>Enter your display name:</Text>
+              <TextInput
+                style={[styles.reportDetailsInput, { minHeight: 50 }]}
+                placeholder="Display name"
+                placeholderTextColor="#999"
+                value={newDisplayName}
+                onChangeText={setNewDisplayName}
+                autoFocus
+              />
+            </View>
+
+            <TouchableOpacity
+              style={[
+                styles.reportSubmitButton,
+                !newDisplayName.trim() && styles.reportSubmitButtonDisabled
+              ]}
+              onPress={() => saveDisplayName(newDisplayName)}
+              disabled={!newDisplayName.trim()}
+            >
+              <Text style={styles.reportSubmitButtonText}>Save</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.Create({
   container: {
     flex: 1,
     backgroundColor: '#F5F5F5',
