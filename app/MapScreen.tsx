@@ -10,7 +10,6 @@ import { BlipWithDistance } from '../lib/types/database';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
-import Svg, { Path } from 'react-native-svg';
 import { useNotificationListener } from '../lib/hooks/useNotificationListener';
 import NotificationBanner from '../components/NotificationBanner';
 import { logger } from '@/lib/utils/logger';
@@ -1458,25 +1457,8 @@ export default function MapScreen() {
         </ScrollView>
       </View>
 
-      {/* Bottom Navigation with Cutout */}
+      {/* Bottom Navigation */}
       <View style={styles.bottomNavContainer}>
-        <Svg
-          height="138"
-          width={Dimensions.get('window').width}
-          style={styles.bottomNavSvg}
-          pointerEvents="none"
-        >
-          <Path
-            d={`M 0 50
-                Q ${Dimensions.get('window').width / 2 - 60} 50, ${Dimensions.get('window').width / 2 - 50} 40
-                Q ${Dimensions.get('window').width / 2} 0, ${Dimensions.get('window').width / 2 + 50} 40
-                Q ${Dimensions.get('window').width / 2 + 60} 50, ${Dimensions.get('window').width} 50
-                L ${Dimensions.get('window').width} 200
-                L 0 200
-                Z`}
-            fill="#000"
-          />
-        </Svg>
         <View style={styles.bottomNav}>
           <TouchableOpacity
             style={styles.navItem}
@@ -1831,7 +1813,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 8,
-    elevation: 5,
   },
   searchResultsList: {
     maxHeight: 300,
@@ -1897,7 +1878,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.3,
     shadowRadius: 4,
-    elevation: 6,
   },
   clusterStackCircle2: {
     position: 'absolute',
@@ -1908,7 +1888,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.35,
     shadowRadius: 5,
-    elevation: 8,
   },
   clusterCircle: {
     justifyContent: 'center',
@@ -1919,7 +1898,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 5 },
     shadowOpacity: 0.5,
     shadowRadius: 8,
-    elevation: 10,
     overflow: 'hidden',
   },
   clusterGradientBottom: {
@@ -1982,7 +1960,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.4,
     shadowRadius: 8,
-    elevation: 8,
     overflow: 'hidden',
     position: 'relative',
   },
@@ -2053,7 +2030,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
     shadowRadius: 3,
-    elevation: 5,
   },
   countBadgeText: {
     color: '#fff',
@@ -2098,7 +2074,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.25,
     shadowRadius: 3.84,
-    elevation: 5,
   },
   scheduledAvatarCircle: {
     borderColor: '#FFD700',
@@ -2170,22 +2145,15 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    height: 200,
-  },
-  bottomNavSvg: {
-    position: 'absolute',
-    bottom: 0,
-  },
-  bottomNav: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
+    backgroundColor: '#000',
     paddingBottom: 24,
     paddingTop: 20,
     paddingHorizontal: 10,
+  },
+  bottomNav: {
+    flexDirection: 'row',
     justifyContent: 'space-around',
+    alignItems: 'center',
   },
   navItem: {
     flex: 1,
@@ -2238,7 +2206,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 2,
     borderColor: '#000',
-    elevation: 10,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
@@ -2272,7 +2239,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 3,
     borderColor: '#000',
-    elevation: 10,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
@@ -2321,7 +2287,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
-    elevation: 10,
   },
   emptyOverlay: {
     position: 'absolute',
@@ -2335,7 +2300,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2,
     shadowRadius: 8,
-    elevation: 8,
   },
   // Cluster Modal
   modalOverlay: {
@@ -2353,7 +2317,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.15,
     shadowRadius: 12,
-    elevation: 10,
   },
   modalHeader: {
     flexDirection: 'row',
