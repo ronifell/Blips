@@ -1,0 +1,284 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  FlatList,
+  TouchableOpacity,
+  Image,
+  TextInput,
+  ActivityIndicator,
+} from 'react-native';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { supabase } from '../lib/supabase';
+import { useAuth } from '../lib/contexts/AuthContext';
+import { Ionicons } from '@expo/vector-icons';
+import { logger } from '@/lib/utils/logger';
+import { EmptyState } from '@/components/EmptyState';
+
+interface Friend {
+  id: string;
+  username: string;
+  avatar_url: string | null;
+}
+
+export default function FriendsListScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams();
+  const { user } = useAuth();
+  const userId = (params.userId as string) || user?.id;
+
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [filteredFriends, setFilteredFriends] = useState<Friend[]>([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    loadFriends();
+  }, [userId]);
+
+  useEffect(() => {
+    if (searchQuery.trim() === '') {
+      setFilteredFriends(friends);
+    } else {
+      const filtered = friends.filter(friend =>
+        friend.username.toLowerCase().includes(searchQuery.toLowerCase())
+      );
+      setFilteredFriends(filtered);
+    }
+  }, [searchQuery, friends]);
+
+  const loadFriends = async () => {
+    if (!userId) return;
+
+    try {
+      setIsLoading(true);
+      setLoadError(null);
+
+      // Get all accepted friend requests where user is either sender or receiver
+      const { data: friendRequests, error: friendRequestsError } = await supabase
+        .from('friend_requests')
+        .select('sender_id, receiver_id')
+        .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
+        .eq('status', 'accepted');
+
+      if (friendRequestsError) {
+        throw friendRequestsError;
+      }
+
+      if (!friendRequests || friendRequests.length === 0) {
+        setFriends([]);
+        setFilteredFriends([]);
+        setIsLoading(false);
+        return;
+      }
+
+      // Extract friend IDs (the other person in each request)
+      const friendIds = friendRequests.map(req =>
+        req.sender_id === userId ? req.receiver_id : req.sender_id
+      );
+
+      // Get friend details
+      const { data: friendsData, error: friendsError } = await supabase
+        .from('users')
+        .select('id, username, avatar_url')
+        .in('id', friendIds);
+
+      if (friendsError) {
+        throw friendsError;
+      }
+
+      setFriends(friendsData || []);
+      setFilteredFriends(friendsData || []);
+    } catch (error) {
+      logger.error('Error loading friends:', error);
+      setLoadError('Failed to load friends. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const renderFriend = ({ item }: { item: Friend }) => (
+    <TouchableOpacity
+      style={styles.friendItem}
+      onPress={() => router.push({
+        pathname: '/profile/[userId]',
+        params: { userId: item.id }
+      })}
+    >
+      <View style={styles.friendAvatar}>
+        {item.avatar_url ? (
+          <Image source={{ uri: item.avatar_url }} style={styles.friendAvatarImage} />
+        ) : (
+          <View style={styles.friendAvatarPlaceholder}>
+            <Text style={styles.friendAvatarText}>
+              {item.username.charAt(0).toUpperCase()}
+            </Text>
+          </View>
+        )}
+      </View>
+      <Text style={styles.friendUsername}>@{item.username}</Text>
+    </TouchableOpacity>
+  );
+
+  return (
+    <View style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color="#000" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Friends</Text>
+        <View style={styles.headerPlaceholder} />
+      </View>
+
+      {/* Search Bar */}
+      <View style={styles.searchContainer}>
+        <Ionicons name="search" size={20} color="#999" style={styles.searchIcon} />
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search friends..."
+          placeholderTextColor="#999"
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          autoCapitalize="none"
+        />
+        {searchQuery.length > 0 && (
+          <TouchableOpacity onPress={() => setSearchQuery('')}>
+            <Ionicons name="close-circle" size={20} color="#999" />
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {/* Friends List */}
+      {isLoading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#FF6B9D" />
+          <Text style={styles.loadingText}>Loading friends...</Text>
+        </View>
+      ) : loadError ? (
+        <EmptyState
+          icon="⚠️"
+          title="Failed to Load Friends"
+          description={loadError}
+          actionLabel="Retry"
+          onActionPress={loadFriends}
+          style={styles.emptyState}
+        />
+      ) : filteredFriends.length === 0 ? (
+        <EmptyState
+          icon={searchQuery ? "🔍" : "👥"}
+          title={searchQuery ? "No friends found" : "No friends yet"}
+          description={searchQuery ? "Try a different search term" : "Start adding friends to see them here"}
+          style={styles.emptyState}
+        />
+      ) : (
+        <FlatList
+          data={filteredFriends}
+          renderItem={renderFriend}
+          keyExtractor={item => item.id}
+          contentContainerStyle={styles.listContent}
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 60,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f0f0',
+  },
+  backButton: {
+    padding: 8,
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#000',
+  },
+  headerPlaceholder: {
+    width: 40,
+  },
+  searchContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f5f5f5',
+    borderRadius: 12,
+    marginHorizontal: 16,
+    marginVertical: 16,
+    paddingHorizontal: 12,
+  },
+  searchIcon: {
+    marginRight: 8,
+  },
+  searchInput: {
+    flex: 1,
+    paddingVertical: 12,
+    fontSize: 16,
+    color: '#000',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 16,
+  },
+  loadingText: {
+    fontSize: 16,
+    color: '#666',
+    fontWeight: '500',
+  },
+  emptyState: {
+    flex: 1,
+  },
+  listContent: {
+    paddingHorizontal: 16,
+  },
+  friendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f0f0f0',
+  },
+  friendAvatar: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    marginRight: 12,
+    overflow: 'hidden',
+  },
+  friendAvatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  friendAvatarPlaceholder: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#FF69B4',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  friendAvatarText: {
+    color: '#fff',
+    fontSize: 20,
+    fontWeight: 'bold',
+  },
+  friendUsername: {
+    fontSize: 16,
+    color: '#000',
+    fontWeight: '500',
+  },
+});

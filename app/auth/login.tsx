@@ -22,6 +22,7 @@ import { useAuth } from '../../lib/contexts/AuthContext';
 import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
+import { logger } from '@/lib/utils/logger';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -44,26 +45,41 @@ export default function LoginScreen() {
 
     setIsLoading(true);
     try {
+      // CRITICAL FIX: Clear any existing invalid session before login
+      logger.log('🔐 [Login] Clearing any existing session before login...');
+      await supabase.auth.signOut();
+
       let loginEmail = email.trim();
 
       // Check if input is username (no @ symbol)
       if (!loginEmail.includes('@')) {
         // Look up email by username
-        const { data: userData } = await supabase
+        logger.log('🔐 [Login] Looking up email for username:', loginEmail);
+        const { data: userData, error: userError } = await supabase
           .from('users')
           .select('email')
           .eq('username', loginEmail)
-          .single();
+          .maybeSingle();
+
+        if (userError) {
+          logger.error('🔐 [Login] Error looking up username:', userError);
+          Alert.alert('Sign In Failed', `Database error: ${userError.message}`);
+          setIsLoading(false);
+          return;
+        }
 
         if (userData?.email) {
+          logger.log('🔐 [Login] Found email for username:', userData.email);
           loginEmail = userData.email;
         } else {
-          Alert.alert('Sign In Failed', 'Username not found');
+          logger.warn('🔐 [Login] Username not found in database:', loginEmail);
+          Alert.alert('Sign In Failed', `Username "${loginEmail}" not found. Please check your username or use your email address.`);
           setIsLoading(false);
           return;
         }
       }
 
+      logger.log('🔐 [Login] Attempting sign in...');
       const { data, error } = await supabase.auth.signInWithPassword({
         email: loginEmail,
         password: password,
@@ -75,7 +91,7 @@ export default function LoginScreen() {
       }
 
       if (data.user) {
-        router.replace('/(tabs)');
+        router.replace('/tabs');
       }
     } catch (error: any) {
       Alert.alert('Error', error.message);
@@ -97,6 +113,10 @@ export default function LoginScreen() {
 
     setIsLoading(true);
     try {
+      // Clear any existing session before signup
+      logger.log('🔐 [SignUp] Clearing any existing session before signup...');
+      await supabase.auth.signOut();
+
       const { data, error } = await supabase.auth.signUp({
         email: email.trim(),
         password: password,
@@ -133,7 +153,7 @@ export default function LoginScreen() {
               {
                 text: 'OK',
                 onPress: () => {
-                  router.replace('/(tabs)');
+                  router.replace('/tabs');
                 },
               },
             ]

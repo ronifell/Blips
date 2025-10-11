@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { logger } from '../utils/logger';
 
 /**
  * Sign in anonymously for MVP
@@ -17,7 +18,7 @@ export async function signInAnonymously(): Promise<string | null> {
     const { data, error } = await supabase.auth.signInAnonymously();
 
     if (error) {
-      console.error('Error signing in anonymously:', error);
+      logger.error('Error signing in anonymously:', error);
       throw error;
     }
 
@@ -29,7 +30,7 @@ export async function signInAnonymously(): Promise<string | null> {
 
     return null;
   } catch (error) {
-    console.error('Error in signInAnonymously:', error);
+    logger.error('Error in signInAnonymously:', error);
     return null;
   }
 }
@@ -57,13 +58,13 @@ export async function createUserProfile(
       if (error.code === '23505') {
         return true;
       }
-      console.error('Error creating user profile:', error);
+      logger.error('Error creating user profile:', error);
       return false;
     }
 
     return true;
   } catch (error) {
-    console.error('Error in createUserProfile:', error);
+    logger.error('Error in createUserProfile:', error);
     return false;
   }
 }
@@ -76,7 +77,7 @@ export async function getCurrentUserId(): Promise<string | null> {
     const { data: { user } } = await supabase.auth.getUser();
     return user?.id || null;
   } catch (error) {
-    console.error('Error getting current user:', error);
+    logger.error('Error getting current user:', error);
     return null;
   }
 }
@@ -88,7 +89,7 @@ export async function signOut(): Promise<void> {
   try {
     await supabase.auth.signOut();
   } catch (error) {
-    console.error('Error signing out:', error);
+    logger.error('Error signing out:', error);
   }
 }
 
@@ -100,7 +101,7 @@ export async function isAuthenticated(): Promise<boolean> {
     const { data: { session } } = await supabase.auth.getSession();
     return !!session;
   } catch (error) {
-    console.error('Error checking authentication:', error);
+    logger.error('Error checking authentication:', error);
     return false;
   }
 }

@@ -11,6 +11,7 @@ import {
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
+import { logger } from '@/lib/utils/logger';
 
 interface FriendRequest {
   id: string;
@@ -47,7 +48,7 @@ export default function FriendRequestsScreen() {
       .order('created_at', { ascending: false });
 
     if (error) {
-      console.error('Error loading friend requests:', error);
+      logger.error('Error loading friend requests:', error);
       return;
     }
 
@@ -73,13 +74,39 @@ export default function FriendRequestsScreen() {
 
       if (updateError) throw updateError;
 
-      // TODO: Add to friends table if you have one
-      // For now, just remove from the list
+      // Auto-follow: Both users follow each other when they become friends
+      // Add follower relationship (user follows sender)
+      await supabase
+        .from('followers')
+        .insert({
+          follower_id: user.id,
+          following_id: senderId,
+        })
+        .then(({ error }) => {
+          if (error && error.code !== '23505') { // Ignore duplicate key errors
+            logger.error('Error creating follower relationship (user->sender):', error);
+          }
+        });
+
+      // Add follower relationship (sender follows user)
+      await supabase
+        .from('followers')
+        .insert({
+          follower_id: senderId,
+          following_id: user.id,
+        })
+        .then(({ error }) => {
+          if (error && error.code !== '23505') { // Ignore duplicate key errors
+            logger.error('Error creating follower relationship (sender->user):', error);
+          }
+        });
+
+      // Remove from the list
       setFriendRequests(prev => prev.filter(req => req.id !== requestId));
 
       Alert.alert('Success', 'Friend request accepted!');
     } catch (error) {
-      console.error('Error accepting friend request:', error);
+      logger.error('Error accepting friend request:', error);
       Alert.alert('Error', 'Failed to accept friend request');
     }
   };
@@ -97,7 +124,7 @@ export default function FriendRequestsScreen() {
       // Remove from the list
       setFriendRequests(prev => prev.filter(req => req.id !== requestId));
     } catch (error) {
-      console.error('Error ignoring friend request:', error);
+      logger.error('Error ignoring friend request:', error);
       Alert.alert('Error', 'Failed to ignore friend request');
     }
   };

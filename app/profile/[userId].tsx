@@ -12,6 +12,8 @@ import {
   Platform,
   Modal,
   ActivityIndicator,
+  TextInput,
+  ScrollView,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -19,11 +21,13 @@ import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 import { Video, ResizeMode, AVPlaybackStatus } from 'expo-av';
 import { BlurView } from 'expo-blur';
+import Constants from 'expo-constants';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { uploadProfileImage } from '../../lib/services/storage';
 import { getBlipLikes } from '../../lib/services/blips';
 import { getOrCreateConversation } from '../../lib/services/messages';
+import { logger } from '@/lib/utils/logger';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 48) / 2;
@@ -40,7 +44,8 @@ function formatCount(count: number): string {
 }
 
 // BlipCard component with thumbnail preview and peak functionality
-function BlipCard({ blip }: { blip: UserBlip }) {
+function BlipCard({ blip, isOwnProfile }: { blip: UserBlip; isOwnProfile: boolean }) {
+  const router = useRouter();
   const previewVideoRef = useRef<Video>(null);
   const [showPreview, setShowPreview] = useState(false);
 
@@ -49,7 +54,7 @@ function BlipCard({ blip }: { blip: UserBlip }) {
     if (!showPreview && previewVideoRef.current) {
       // Unload video to free memory
       previewVideoRef.current.unloadAsync().catch(err =>
-        console.error('Error unloading video:', err)
+        logger.error('Error unloading video:', err)
       );
     }
   }, [showPreview]);
@@ -59,13 +64,32 @@ function BlipCard({ blip }: { blip: UserBlip }) {
     return () => {
       if (previewVideoRef.current) {
         previewVideoRef.current.unloadAsync().catch(err =>
-          console.error('Error unloading video on unmount:', err)
+          logger.error('Error unloading video on unmount:', err)
         );
       }
     };
   }, []);
 
   const handlePeak = async () => {
+    // If it's own profile, navigate directly to full video viewer
+    if (isOwnProfile) {
+      router.push({
+        pathname: '/blip/viewer',
+        params: {
+          blipId: blip.id,
+          videoUrl: blip.video_url,
+          userId: blip.user_id,
+          username: blip.username,
+          blipLatitude: blip.latitude,
+          blipLongitude: blip.longitude,
+          distance: '0',
+          viewCount: blip.views_count || 0,
+        },
+      });
+      return;
+    }
+
+    // For other users' profiles, show preview
     setShowPreview(true);
 
     // Wait for modal to appear, then play video
@@ -80,7 +104,7 @@ function BlipCard({ blip }: { blip: UserBlip }) {
             setShowPreview(false);
           }, 3000);
         } catch (error) {
-          console.error('Error playing video:', error);
+          logger.error('Error playing video:', error);
           setShowPreview(false);
         }
       }
@@ -114,22 +138,31 @@ function BlipCard({ blip }: { blip: UserBlip }) {
             <View style={styles.thumbnailPlaceholder} />
           )}
 
-          {/* Blur overlay */}
-          <BlurView intensity={80} style={styles.blurOverlay} tint="dark">
-            <View style={styles.blipOverlay}>
-              {blip.is_viewed ? (
-                <>
-                  <Text style={styles.blipBadgeIcon}>👁️</Text>
-                  <Text style={styles.blipBadgeText}>VIEWED</Text>
-                </>
-              ) : (
-                <>
-                  <Text style={styles.blipBadgeIcon}>▶️</Text>
-                  <Text style={styles.blipBadgeText}>PEAK</Text>
-                </>
-              )}
+          {/* Blur overlay - only show for other users' profiles */}
+          {!isOwnProfile && (
+            <BlurView intensity={80} style={styles.blurOverlay} tint="dark">
+              <View style={styles.blipOverlay}>
+                {blip.is_viewed ? (
+                  <>
+                    <Text style={styles.blipBadgeIcon}>👁️</Text>
+                    <Text style={styles.blipBadgeText}>VIEWED</Text>
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.blipBadgeIcon}>▶️</Text>
+                    <Text style={styles.blipBadgeText}>PEAK</Text>
+                  </>
+                )}
+              </View>
+            </BlurView>
+          )}
+
+          {/* Play icon overlay for own profile */}
+          {isOwnProfile && (
+            <View style={styles.playIconOverlay}>
+              <Text style={styles.playIcon}>▶️</Text>
             </View>
-          </BlurView>
+          )}
         </View>
 
         {/* Stats: Likes and Views */}
@@ -194,6 +227,8 @@ interface UserProfile {
 
 interface UserBlip {
   id: string;
+  user_id: string;
+  username: string;
   video_url: string;
   thumbnail_url: string | null;
   title: string | null;
@@ -217,15 +252,21 @@ export default function ProfileScreen() {
   const [friendsCount, setFriendsCount] = useState(0);
   const [isFollowing, setIsFollowing] = useState(false);
   const [friendRequestSent, setFriendRequestSent] = useState(false);
+  const [areFriends, setAreFriends] = useState(false);
   const [sortBy, setSortBy] = useState<'nearest' | 'furthest' | 'most_liked' | 'newest'>('newest');
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  // Report modal state
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [reportReason, setReportReason] = useState<'Fake account' | 'Impersonating' | 'Inappropriate posts' | 'Other' | null>(null);
+  const [reportDetails, setReportDetails] = useState('');
+
   // Log auth state
   useEffect(() => {
-    console.log('🔐 Current user:', currentUser?.id);
-    console.log('🆔 Requested userId:', userId);
+    logger.log('🔐 Current user:', currentUser?.id);
+    logger.log('🆔 Requested userId:', userId);
   }, [currentUser, userId]);
 
   useEffect(() => {
@@ -244,12 +285,12 @@ export default function ProfileScreen() {
         });
       }
     } catch (error) {
-      console.error('Error getting location:', error);
+      logger.error('Error getting location:', error);
     }
   };
 
   const loadProfileData = async () => {
-    console.log('🔐 Loading profile for userId:', userId);
+    logger.log('🔐 Loading profile for userId:', userId);
     setIsLoading(true);
     setLoadError(null);
 
@@ -262,7 +303,7 @@ export default function ProfileScreen() {
         .single();
 
       if (profileError) {
-        console.error('❌ Error loading profile:', profileError);
+        logger.error('❌ Error loading profile:', profileError);
         setLoadError('Failed to load profile. Please try again.');
         Alert.alert('Error', 'Failed to load profile. Please try again.');
         setIsLoading(false);
@@ -270,10 +311,10 @@ export default function ProfileScreen() {
       }
 
       if (profileData) {
-        console.log('✅ Profile loaded:', profileData.username);
+        logger.log('✅ Profile loaded:', profileData.username);
         setProfile(profileData);
       } else {
-        console.error('❌ No profile data returned');
+        logger.error('❌ No profile data returned');
         setLoadError('Profile not found.');
         Alert.alert('Error', 'Profile not found.');
         setIsLoading(false);
@@ -288,41 +329,66 @@ export default function ProfileScreen() {
         .order('created_at', { ascending: false });
 
       if (blipsError) {
-        console.error('❌ Error loading blips:', blipsError);
+        logger.error('❌ Error loading blips:', blipsError);
       }
 
       if (blipsData) {
-        console.log('✅ Loaded blips:', blipsData.length);
+        logger.log('✅ Loaded blips:', blipsData.length);
 
-        // Set blips immediately with location coordinates (no async needed)
+        // Set blips immediately with loading state
         const blipsWithLocation = blipsData.map(blip => ({
           ...blip,
-          location_name: `${blip.latitude.toFixed(4)}, ${blip.longitude.toFixed(4)}`,
+          location_name: 'Loading location...',
           likes_count: 0,
         }));
         setBlips(blipsWithLocation);
 
-        // Load likes count in the background (non-blocking, but faster without geocoding)
+        // Get Google Maps API key
+        const apiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
+
+        // Load likes count and location names in the background
         Promise.all(
           blipsData.map(async (blip, index) => {
             try {
-              // Get likes count only (much faster than reverse geocoding)
+              // Get likes count
               const { count } = await getBlipLikes(blip.id);
 
-              // Update individual blip with likes
+              // Get location name from reverse geocoding
+              let locationName = 'Unknown Location';
+              if (apiKey) {
+                try {
+                  const response = await fetch(
+                    `https://maps.googleapis.com/maps/api/geocode/json?latlng=${blip.latitude},${blip.longitude}&key=${apiKey}`
+                  );
+                  const data = await response.json();
+                  if (data.results && data.results.length > 0) {
+                    // Get a short, readable location (locality or neighborhood)
+                    const result = data.results[0];
+                    const addressComponents = result.address_components;
+                    const locality = addressComponents.find((c: any) => c.types.includes('locality'))?.long_name;
+                    const neighborhood = addressComponents.find((c: any) => c.types.includes('neighborhood'))?.long_name;
+                    locationName = neighborhood || locality || result.formatted_address.split(',')[0];
+                  }
+                } catch (geoError) {
+                  logger.error('Error fetching location name:', geoError);
+                }
+              }
+
+              // Update individual blip with likes and location
               setBlips(prev => {
                 const updated = [...prev];
                 updated[index] = {
                   ...updated[index],
                   likes_count: count,
+                  location_name: locationName,
                 };
                 return updated;
               });
             } catch (error) {
-              console.error('Error loading likes:', error);
+              logger.error('Error loading blip data:', error);
             }
           })
-        ).catch(err => console.error('Error in background loading:', err));
+        ).catch(err => logger.error('Error in background loading:', err));
       }
 
       // Load followers count
@@ -333,11 +399,12 @@ export default function ProfileScreen() {
 
       setFollowersCount(followersCount || 0);
 
-      // Load friends count (following count)
+      // Load actual friends count (accepted friend requests)
       const { count: friendsCount } = await supabase
-        .from('followers')
+        .from('friend_requests')
         .select('*', { count: 'exact', head: true })
-        .eq('follower_id', userId);
+        .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
+        .eq('status', 'accepted');
 
       setFriendsCount(friendsCount || 0);
 
@@ -352,7 +419,7 @@ export default function ProfileScreen() {
 
         setIsFollowing(!!followData);
 
-        // Check if friend request was sent
+        // Check if friend request was sent (pending)
         const { data: friendRequestData } = await supabase
           .from('friend_requests')
           .select('id')
@@ -362,12 +429,22 @@ export default function ProfileScreen() {
           .single();
 
         setFriendRequestSent(!!friendRequestData);
+
+        // Check if they are already friends (accepted request from either direction)
+        const { data: acceptedFriendData } = await supabase
+          .from('friend_requests')
+          .select('id')
+          .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${userId}),and(sender_id.eq.${userId},receiver_id.eq.${currentUser.id})`)
+          .eq('status', 'accepted')
+          .maybeSingle();
+
+        setAreFriends(!!acceptedFriendData);
       }
 
       // CRITICAL FIX: Always set isLoading to false when done
       setIsLoading(false);
     } catch (error) {
-      console.error('❌ Unexpected error loading profile:', error);
+      logger.error('❌ Unexpected error loading profile:', error);
       setLoadError('An unexpected error occurred. Please try again.');
       setIsLoading(false);
     }
@@ -376,7 +453,34 @@ export default function ProfileScreen() {
   const handleAddFriend = async () => {
     if (!currentUser) return;
 
-    if (friendRequestSent) {
+    if (areFriends) {
+      // Unfriend - delete the accepted friend request
+      await supabase
+        .from('friend_requests')
+        .delete()
+        .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${userId}),and(sender_id.eq.${userId},receiver_id.eq.${currentUser.id})`)
+        .eq('status', 'accepted');
+
+      // Auto-unfollow: Both users unfollow each other when they unfriend
+      // Remove follower relationship (current user unfollows this user)
+      await supabase
+        .from('followers')
+        .delete()
+        .eq('follower_id', currentUser.id)
+        .eq('following_id', userId);
+
+      // Remove follower relationship (this user unfollows current user)
+      await supabase
+        .from('followers')
+        .delete()
+        .eq('follower_id', userId)
+        .eq('following_id', currentUser.id);
+
+      setAreFriends(false);
+      setIsFollowing(false); // Update following status
+      // Also update friends count
+      setFriendsCount(prev => Math.max(0, prev - 1));
+    } else if (friendRequestSent) {
       // Cancel friend request
       await supabase
         .from('friend_requests')
@@ -552,33 +656,67 @@ export default function ProfileScreen() {
   };
 
   const handleMenuPress = () => {
+    const isOwnProfile = currentUser?.id === userId;
+
     if (Platform.OS === 'ios') {
-      ActionSheetIOS.showActionSheetWithOptions(
-        {
-          options: ['Cancel', 'Log Out'],
-          destructiveButtonIndex: 1,
-          cancelButtonIndex: 0,
-        },
-        async (buttonIndex) => {
-          if (buttonIndex === 1) {
-            // Log out
-            await handleLogout();
-          }
-        }
-      );
-    } else {
-      Alert.alert(
-        'Menu',
-        'Choose an option',
-        [
-          { text: 'Cancel', style: 'cancel' },
+      if (isOwnProfile) {
+        // Own profile - show Log Out
+        ActionSheetIOS.showActionSheetWithOptions(
           {
-            text: 'Log Out',
-            style: 'destructive',
-            onPress: handleLogout,
+            options: ['Cancel', 'Log Out'],
+            destructiveButtonIndex: 1,
+            cancelButtonIndex: 0,
           },
-        ]
-      );
+          async (buttonIndex) => {
+            if (buttonIndex === 1) {
+              await handleLogout();
+            }
+          }
+        );
+      } else {
+        // Other user's profile - show Report
+        ActionSheetIOS.showActionSheetWithOptions(
+          {
+            options: ['Cancel', 'Report this profile'],
+            destructiveButtonIndex: 1,
+            cancelButtonIndex: 0,
+          },
+          (buttonIndex) => {
+            if (buttonIndex === 1) {
+              setShowReportModal(true);
+            }
+          }
+        );
+      }
+    } else {
+      // Android
+      if (isOwnProfile) {
+        Alert.alert(
+          'Menu',
+          'Choose an option',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Log Out',
+              style: 'destructive',
+              onPress: handleLogout,
+            },
+          ]
+        );
+      } else {
+        Alert.alert(
+          'Menu',
+          'Choose an option',
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Report this profile',
+              style: 'destructive',
+              onPress: () => setShowReportModal(true),
+            },
+          ]
+        );
+      }
     }
   };
 
@@ -592,6 +730,37 @@ export default function ProfileScreen() {
       router.replace('/auth/login');
     } catch (error) {
       Alert.alert('Error', 'An unexpected error occurred.');
+    }
+  };
+
+  const handleSubmitReport = async () => {
+    if (!currentUser || !reportReason) {
+      Alert.alert('Error', 'Please select a reason for reporting.');
+      return;
+    }
+
+    try {
+      const { error } = await supabase
+        .from('profile_reports')
+        .insert([
+          {
+            reported_user_id: userId,
+            reported_by: currentUser.id,
+            reason: reportReason,
+            details: reportDetails.trim() || null,
+            status: 'pending',
+          },
+        ]);
+
+      if (error) throw error;
+
+      setShowReportModal(false);
+      setReportReason(null);
+      setReportDetails('');
+      Alert.alert('Report Submitted', 'Thank you for reporting. We will review this profile.');
+    } catch (error) {
+      logger.error('Error submitting report:', error);
+      Alert.alert('Error', 'Failed to submit report. Please try again.');
     }
   };
 
@@ -615,7 +784,7 @@ export default function ProfileScreen() {
 
       Alert.alert('Success', 'Profile picture updated!');
     } catch (error) {
-      console.error('Error uploading avatar:', error);
+      logger.error('Error uploading avatar:', error);
       Alert.alert('Error', 'Failed to update profile picture. Please try again.');
     }
   };
@@ -699,7 +868,7 @@ export default function ProfileScreen() {
 
   const handleViewOnMap = () => {
     router.push({
-      pathname: '/(tabs)',
+      pathname: '/tabs',
       params: { filterUserId: userId, filterUsername: profile?.username || '' },
     });
   };
@@ -710,7 +879,7 @@ export default function ProfileScreen() {
     const isLeftColumn = index % 2 === 0;
     return (
       <View style={[styles.blipCardWrapper, isLeftColumn && { marginRight: 8 }]}>
-        <BlipCard blip={item} />
+        <BlipCard blip={item} isOwnProfile={isOwnProfile} />
       </View>
     );
   };
@@ -721,10 +890,10 @@ export default function ProfileScreen() {
       {/* Profile Info */}
       <View style={styles.profileSection}>
           <View style={styles.statsRow}>
-            <View style={styles.statItem}>
+            <TouchableOpacity style={styles.statItem}>
               <Text style={styles.statNumber}>{formatCount(followersCount)}</Text>
               <Text style={styles.statLabel}>Followers</Text>
-            </View>
+            </TouchableOpacity>
 
             <View style={styles.avatarContainer}>
               <View style={styles.avatar}>
@@ -754,10 +923,16 @@ export default function ProfileScreen() {
               )}
             </View>
 
-            <View style={styles.statItem}>
+            <TouchableOpacity
+              style={styles.statItem}
+              onPress={() => router.push({
+                pathname: '/friends-list',
+                params: { userId: userId }
+              })}
+            >
               <Text style={styles.statNumber}>{formatCount(friendsCount)}</Text>
               <Text style={styles.statLabel}>Friends</Text>
-            </View>
+            </TouchableOpacity>
           </View>
 
           <Text style={styles.displayName}>
@@ -795,16 +970,16 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 style={[
                   styles.addFriendButton,
-                  friendRequestSent && styles.addFriendButtonRequested
+                  (friendRequestSent || areFriends) && styles.addFriendButtonRequested
                 ]}
                 onPress={handleAddFriend}
               >
                 <Text style={styles.addFriendIcon}>👥</Text>
                 <Text style={[
                   styles.addFriendText,
-                  friendRequestSent && styles.addFriendTextRequested
+                  (friendRequestSent || areFriends) && styles.addFriendTextRequested
                 ]}>
-                  {friendRequestSent ? 'Requested' : 'Add Friend'}
+                  {areFriends ? 'Unfriend' : friendRequestSent ? 'Requested' : 'Add Friend'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -870,6 +1045,17 @@ export default function ProfileScreen() {
           <Text style={styles.mapButtonIcon}>🗺️</Text>
           <Text style={styles.mapButtonText}>View all Blips on map</Text>
         </TouchableOpacity>
+
+        {/* Scheduled Blips button - only show on own profile */}
+        {isOwnProfile && (
+          <TouchableOpacity
+            style={[styles.mapButton, { marginTop: 12 }]}
+            onPress={() => router.push('/scheduled-blips')}
+          >
+            <Text style={styles.mapButtonIcon}>📅</Text>
+            <Text style={styles.mapButtonText}>Scheduled Blips</Text>
+          </TouchableOpacity>
+        )}
       </View>
     </>
   );
@@ -902,6 +1088,119 @@ export default function ProfileScreen() {
         initialNumToRender={4}
         contentContainerStyle={styles.flatListContent}
       />
+
+      {/* Report Modal */}
+      <Modal
+        visible={showReportModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowReportModal(false)}
+      >
+        <View style={styles.reportModalOverlay}>
+          <View style={styles.reportModalContent}>
+            <View style={styles.reportModalHeader}>
+              <Text style={styles.reportModalTitle}>Report this profile</Text>
+              <TouchableOpacity
+                style={styles.reportModalClose}
+                onPress={() => {
+                  setShowReportModal(false);
+                  setReportReason(null);
+                  setReportDetails('');
+                }}
+              >
+                <Text style={styles.reportModalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.reportModalBody}>
+              <Text style={styles.reportLabel}>Select a reason:</Text>
+
+              <TouchableOpacity
+                style={[
+                  styles.reportReasonButton,
+                  reportReason === 'Fake account' && styles.reportReasonButtonSelected
+                ]}
+                onPress={() => setReportReason('Fake account')}
+              >
+                <Text style={[
+                  styles.reportReasonText,
+                  reportReason === 'Fake account' && styles.reportReasonTextSelected
+                ]}>
+                  Fake account
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.reportReasonButton,
+                  reportReason === 'Impersonating' && styles.reportReasonButtonSelected
+                ]}
+                onPress={() => setReportReason('Impersonating')}
+              >
+                <Text style={[
+                  styles.reportReasonText,
+                  reportReason === 'Impersonating' && styles.reportReasonTextSelected
+                ]}>
+                  Impersonating
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.reportReasonButton,
+                  reportReason === 'Inappropriate posts' && styles.reportReasonButtonSelected
+                ]}
+                onPress={() => setReportReason('Inappropriate posts')}
+              >
+                <Text style={[
+                  styles.reportReasonText,
+                  reportReason === 'Inappropriate posts' && styles.reportReasonTextSelected
+                ]}>
+                  Inappropriate posts
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.reportReasonButton,
+                  reportReason === 'Other' && styles.reportReasonButtonSelected
+                ]}
+                onPress={() => setReportReason('Other')}
+              >
+                <Text style={[
+                  styles.reportReasonText,
+                  reportReason === 'Other' && styles.reportReasonTextSelected
+                ]}>
+                  Other
+                </Text>
+              </TouchableOpacity>
+
+              <Text style={[styles.reportLabel, { marginTop: 20 }]}>Add more details:</Text>
+              <TextInput
+                style={styles.reportDetailsInput}
+                placeholder="Optional: Provide additional context..."
+                placeholderTextColor="#999"
+                value={reportDetails}
+                onChangeText={setReportDetails}
+                multiline
+                numberOfLines={4}
+                textAlignVertical="top"
+              />
+            </ScrollView>
+
+            <TouchableOpacity
+              style={[
+                styles.reportSubmitButton,
+                !reportReason && styles.reportSubmitButtonDisabled
+              ]}
+              onPress={handleSubmitReport}
+              disabled={!reportReason}
+            >
+              <Text style={styles.reportSubmitButtonText}>Submit Report</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -956,11 +1255,13 @@ const styles = StyleSheet.create({
   statsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     marginBottom: 16,
+    gap: 40,
   },
   statItem: {
     alignItems: 'center',
+    minWidth: 80,
   },
   statNumber: {
     fontSize: 24,
@@ -1265,6 +1566,20 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     marginTop: 8,
   },
+  playIconOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.2)',
+  },
+  playIcon: {
+    fontSize: 48,
+    color: '#fff',
+  },
   blipStats: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1355,5 +1670,95 @@ const styles = StyleSheet.create({
     textShadowColor: 'rgba(0, 0, 0, 0.75)',
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 4,
+  },
+  // Report Modal styles
+  reportModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  reportModalContent: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    width: '85%',
+    maxHeight: '70%',
+    padding: 20,
+  },
+  reportModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  reportModalTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  reportModalClose: {
+    width: 30,
+    height: 30,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  reportModalCloseText: {
+    fontSize: 24,
+    color: '#666',
+  },
+  reportModalBody: {
+    maxHeight: 400,
+  },
+  reportLabel: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#333',
+    marginBottom: 12,
+  },
+  reportReasonButton: {
+    backgroundColor: '#F5F5F5',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    marginBottom: 10,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  reportReasonButtonSelected: {
+    backgroundColor: '#FFE8F0',
+    borderColor: '#FF6B9D',
+  },
+  reportReasonText: {
+    fontSize: 15,
+    color: '#333',
+    fontWeight: '500',
+  },
+  reportReasonTextSelected: {
+    color: '#FF6B9D',
+    fontWeight: '600',
+  },
+  reportDetailsInput: {
+    backgroundColor: '#F5F5F5',
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 15,
+    color: '#333',
+    minHeight: 100,
+    marginBottom: 20,
+  },
+  reportSubmitButton: {
+    backgroundColor: '#FF6B9D',
+    paddingVertical: 14,
+    borderRadius: 25,
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  reportSubmitButtonDisabled: {
+    backgroundColor: '#CCC',
+  },
+  reportSubmitButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
   },
 });

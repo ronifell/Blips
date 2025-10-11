@@ -1,6 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { logger } from '../lib/utils/logger';
 
 interface Props {
   children: ReactNode;
@@ -35,9 +36,9 @@ class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     // Log error details for debugging
-    console.error('Error caught by ErrorBoundary:', error);
-    console.error('Error Info:', errorInfo);
-    console.error('Component Stack:', errorInfo.componentStack);
+    logger.error('Error caught by ErrorBoundary:', error);
+    logger.error('Error Info:', errorInfo);
+    logger.error('Component Stack:', errorInfo.componentStack);
 
     // Update state with error info
     this.setState({

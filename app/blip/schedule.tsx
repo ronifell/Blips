@@ -6,6 +6,7 @@ import { uploadVideo } from '../../lib/services/storage';
 import { createBlip } from '../../lib/services/blips';
 import { supabase } from '../../lib/supabase';
 import * as Location from 'expo-location';
+import { logger } from '@/lib/utils/logger';
 
 export default function ScheduleScreen() {
   const router = useRouter();
@@ -85,12 +86,12 @@ export default function ScheduleScreen() {
         [
           {
             text: 'OK',
-            onPress: () => router.replace('/(tabs)'),
+            onPress: () => router.replace('/tabs'),
           },
         ]
       );
     } catch (error) {
-      console.error('Error scheduling blip:', error);
+      logger.error('Error scheduling blip:', error);
       Alert.alert('Error', 'Failed to schedule blip. Please try again.');
       setIsUploading(false);
     }

@@ -7,10 +7,12 @@ import {
   FlatList,
   Image,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { getUserConversations, Conversation } from '../../lib/services/messages';
+import { logger } from '@/lib/utils/logger';
 
 export default function ChatsListScreen() {
   const router = useRouter();
@@ -36,7 +38,13 @@ export default function ChatsListScreen() {
       const convs = await getUserConversations(user.id);
       setConversations(convs);
     } catch (error) {
-      console.error('Error loading conversations:', error);
+      logger.error('❌ Error loading conversations:', error);
+      // Show error alert to user
+      Alert.alert(
+        'Error Fetching Conversations',
+        'There was a problem loading your conversations. The messaging feature may not be fully set up in your database.',
+        [{ text: 'OK' }]
+      );
     } finally {
       setIsLoading(false);
     }

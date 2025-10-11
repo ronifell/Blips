@@ -8,10 +8,13 @@ import {
   Image,
   FlatList,
   RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
+import { logger } from '@/lib/utils/logger';
+import { EmptyState } from '@/components/EmptyState';
 
 interface Notification {
   id: string;
@@ -36,6 +39,8 @@ export default function NotificationsScreen() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [friendRequestCount, setFriendRequestCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     loadNotifications();
@@ -87,7 +92,7 @@ export default function NotificationsScreen() {
     } catch (error: any) {
       // Silently fail if table doesn't exist yet
       if (error?.code !== '42P01') {
-        console.error('Error marking notifications as viewed:', error);
+        logger.error('Error marking notifications as viewed:', error);
       }
     }
   };
@@ -102,10 +107,10 @@ export default function NotificationsScreen() {
       .eq('status', 'pending');
 
     if (error) {
-      console.error('Error loading friend request count:', error);
+      logger.error('Error loading friend request count:', error);
     }
 
-    console.log('Friend request count:', count);
+    logger.log('Friend request count:', count);
     setFriendRequestCount(count || 0);
   };
 
@@ -113,6 +118,8 @@ export default function NotificationsScreen() {
     if (!user) return;
 
     try {
+      setIsLoading(true);
+      setLoadError(null);
       // Get follows
       const { data: follows, error: followsError } = await supabase
         .from('followers')
@@ -127,7 +134,7 @@ export default function NotificationsScreen() {
         .limit(20);
 
       if (followsError) {
-        console.error('Error fetching follows:', followsError);
+        logger.error('Error fetching follows:', followsError);
       }
 
       // Get user's blip IDs first
@@ -151,7 +158,7 @@ export default function NotificationsScreen() {
           .limit(20);
 
         if (likesError) {
-          console.error('Error fetching likes:', likesError);
+          logger.error('Error fetching likes:', likesError);
         } else {
           likes = likesData;
         }
@@ -189,7 +196,10 @@ export default function NotificationsScreen() {
 
       setNotifications(allNotifications);
     } catch (error) {
-      console.error('Error loading notifications:', error);
+      logger.error('Error loading notifications:', error);
+      setLoadError('Failed to load notifications. Please try again.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -329,15 +339,36 @@ export default function NotificationsScreen() {
         {/* Notifications List */}
         <Text style={styles.sectionTitle}>NOTIFICATIONS</Text>
 
-        <FlatList
-          data={notifications}
-          renderItem={renderNotification}
-          keyExtractor={(item) => item.id}
-          scrollEnabled={false}
-          ListEmptyComponent={
-            <Text style={styles.emptyText}>No notifications yet</Text>
-          }
-        />
+        {isLoading && !refreshing ? (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color="#FF6B9D" />
+            <Text style={styles.loadingText}>Loading notifications...</Text>
+          </View>
+        ) : loadError ? (
+          <EmptyState
+            icon="⚠️"
+            title="Failed to Load Notifications"
+            description={loadError}
+            actionLabel="Retry"
+            onActionPress={loadNotifications}
+            style={styles.emptyStateContainer}
+          />
+        ) : (
+          <FlatList
+            data={notifications}
+            renderItem={renderNotification}
+            keyExtractor={(item) => item.id}
+            scrollEnabled={false}
+            ListEmptyComponent={
+              <EmptyState
+                icon="🔔"
+                title="No notifications yet"
+                description="When someone likes your blip or follows you, you'll see it here"
+                style={styles.emptyStateContainer}
+              />
+            }
+          />
+        )}
       </ScrollView>
     </View>
   );
@@ -491,10 +522,17 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     marginLeft: 8,
   },
-  emptyText: {
-    textAlign: 'center',
-    color: '#999',
-    fontSize: 14,
-    marginTop: 40,
+  loadingContainer: {
+    paddingVertical: 60,
+    alignItems: 'center',
+    gap: 16,
+  },
+  loadingText: {
+    fontSize: 16,
+    color: '#666',
+    fontWeight: '500',
+  },
+  emptyStateContainer: {
+    minHeight: 300,
   },
 });

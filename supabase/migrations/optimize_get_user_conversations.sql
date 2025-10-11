@@ -34,7 +34,7 @@ BEGIN
       u.avatar_url
     FROM conversation_participants cp
     INNER JOIN users u ON u.id = cp.user_id
-    WHERE cp.conversation_id IN (SELECT conversation_id FROM user_conversations)
+    WHERE cp.conversation_id IN (SELECT uc.conversation_id FROM user_conversations uc)
       AND cp.user_id != p_user_id
   ),
   latest_messages AS (
@@ -48,7 +48,7 @@ BEGIN
       m.is_read,
       m.read_at
     FROM messages m
-    WHERE m.conversation_id IN (SELECT conversation_id FROM user_conversations)
+    WHERE m.conversation_id IN (SELECT uc.conversation_id FROM user_conversations uc)
     ORDER BY m.conversation_id, m.created_at DESC
   ),
   unread_counts AS (
@@ -57,7 +57,7 @@ BEGIN
       m.conversation_id,
       COUNT(*) as count
     FROM messages m
-    WHERE m.conversation_id IN (SELECT conversation_id FROM user_conversations)
+    WHERE m.conversation_id IN (SELECT uc.conversation_id FROM user_conversations uc)
       AND m.is_read = FALSE
       AND m.sender_id != p_user_id
     GROUP BY m.conversation_id

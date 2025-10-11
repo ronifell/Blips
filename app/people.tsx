@@ -12,6 +12,7 @@ import {
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
+import { logger } from '@/lib/utils/logger';
 
 interface UserResult {
   id: string;
@@ -65,13 +66,13 @@ export default function PeopleSearchScreen() {
         .limit(20);
 
       if (error) {
-        console.error('Error searching users:', error);
+        logger.error('Error searching users:', error);
         return;
       }
 
       setSearchResults(data || []);
     } catch (error) {
-      console.error('Error in searchUsers:', error);
+      logger.error('Error in searchUsers:', error);
     } finally {
       setIsSearching(false);
     }

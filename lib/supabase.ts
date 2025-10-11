@@ -2,6 +2,7 @@ import 'react-native-url-polyfill/auto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 import Constants from 'expo-constants';
+import { logger } from './utils/logger';
 
 // CRITICAL FIX: In production builds (TestFlight, etc), environment variables
 // are NOT available via process.env. They must be passed through app.config.js
@@ -26,16 +27,16 @@ const supabaseUrl = getEnvVar('EXPO_PUBLIC_SUPABASE_URL');
 const supabaseAnonKey = getEnvVar('EXPO_PUBLIC_SUPABASE_ANON_KEY');
 
 // Log configuration for debugging (remove credentials from logs)
-console.log('🔧 [Supabase Config]');
-console.log('  URL:', supabaseUrl ? `${supabaseUrl.substring(0, 30)}...` : 'MISSING');
-console.log('  Anon Key:', supabaseAnonKey ? `${supabaseAnonKey.substring(0, 20)}...` : 'MISSING');
+logger.log('🔧 [Supabase Config]');
+logger.log('  URL:', supabaseUrl ? `${supabaseUrl.substring(0, 30)}...` : 'MISSING');
+logger.log('  Anon Key:', supabaseAnonKey ? `${supabaseAnonKey.substring(0, 20)}...` : 'MISSING');
 
 // Validate configuration
 if (!supabaseUrl || !supabaseAnonKey) {
-  console.error('❌ CRITICAL: Supabase configuration is missing!');
-  console.error('  URL present:', !!supabaseUrl);
-  console.error('  Anon Key present:', !!supabaseAnonKey);
-  console.error('  Extra config:', Constants.expoConfig?.extra);
+  logger.error('❌ CRITICAL: Supabase configuration is missing!');
+  logger.error('  URL present:', !!supabaseUrl);
+  logger.error('  Anon Key present:', !!supabaseAnonKey);
+  logger.error('  Extra config:', Constants.expoConfig?.extra);
 }
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
@@ -45,4 +46,8 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     persistSession: true,
     detectSessionInUrl: false,
   },
+  // Temporarily removed custom fetch wrapper to debug promise resolution issue
+  // global: {
+  //   fetch: ...
+  // },
 });

@@ -1,14 +1,28 @@
 export default ({ config }) => {
-  // TEMPORARY: Hardcoding values to test if the issue is with env var loading or something else
-  const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || "https://obtsdsztblemlbvcrcdy.supabase.co";
-  const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9idHNkc3p0YmxlbWxidmNyY2R5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTk2MDMwMjcsImV4cCI6MjA3NTE3OTAyN30.j0OJw4QuRRnbGvNj8rQ40OV8gZgGaahSP-I2MB6c8nQ";
-  const googleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || "AIzaSyA3ctp1Waczjq5VJZp-rO0I1eRa916I_8s";
+  // Get environment variables - fail fast if missing
+  const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  const googleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
+
+  // Validate required environment variables
+  const missingVars = [];
+  if (!supabaseUrl) missingVars.push('EXPO_PUBLIC_SUPABASE_URL');
+  if (!supabaseAnonKey) missingVars.push('EXPO_PUBLIC_SUPABASE_ANON_KEY');
+  if (!googleMapsApiKey) missingVars.push('EXPO_PUBLIC_GOOGLE_MAPS_API_KEY');
+
+  if (missingVars.length > 0) {
+    throw new Error(
+      `Missing required environment variables: ${missingVars.join(', ')}\n` +
+      'Please create a .env file with these variables or set them in EAS Secrets.\n' +
+      'See .env.example for reference.'
+    );
+  }
 
   // Log what we're getting (for debugging builds)
   console.log('🔧 [app.config.js] Building with env vars:');
-  console.log('  SUPABASE_URL:', supabaseUrl ? `${supabaseUrl.substring(0, 30)}...` : 'MISSING');
-  console.log('  SUPABASE_ANON_KEY:', supabaseAnonKey ? `${supabaseAnonKey.substring(0, 20)}...` : 'MISSING');
-  console.log('  GOOGLE_MAPS_API_KEY:', googleMapsApiKey ? `${googleMapsApiKey.substring(0, 20)}...` : 'MISSING');
+  console.log('  SUPABASE_URL:', `${supabaseUrl.substring(0, 30)}...`);
+  console.log('  SUPABASE_ANON_KEY:', `${supabaseAnonKey.substring(0, 20)}...`);
+  console.log('  GOOGLE_MAPS_API_KEY:', `${googleMapsApiKey.substring(0, 20)}...`);
 
   return {
     expo: {
@@ -27,7 +41,7 @@ export default ({ config }) => {
       ios: {
         supportsTablet: true,
         bundleIdentifier: "com.blipss.app",
-        buildNumber: "15",
+        buildNumber: "24",
         config: {
           googleMapsApiKey: googleMapsApiKey
         },
@@ -73,7 +87,13 @@ export default ({ config }) => {
       },
       scheme: "blipss",
       plugins: [
-        "expo-router",
+        [
+          "expo-router",
+          {
+            origin: "https://blipss.app/",
+            asyncRoutes: "development"
+          }
+        ],
         [
           "expo-camera",
           {

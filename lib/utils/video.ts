@@ -3,6 +3,7 @@ import * as VideoThumbnails from 'expo-video-thumbnails';
 import * as FileSystem from 'expo-file-system/legacy';
 import { supabase } from '../supabase';
 import { decode } from 'base64-arraybuffer';
+import { logger } from './logger';
 
 /**
  * Compress a video file using react-native-compressor
@@ -14,10 +15,8 @@ export async function compressVideo(
   videoUri: string,
   bitrate: number = 2.5
 ): Promise<string> {
-  const COMPRESSION_TIMEOUT = 60000; // 60 seconds timeout
-
   try {
-    console.log('Starting video compression:', videoUri);
+    logger.log('Starting video compression:', videoUri);
 
     // Get file info before compression
     const fileInfo = await FileSystem.getInfoAsync(videoUri);
@@ -26,7 +25,11 @@ export async function compressVideo(
     }
 
     const originalSize = ('size' in fileInfo ? fileInfo.size : 0) / (1024 * 1024); // Size in MB
-    console.log(`Original video size: ${originalSize.toFixed(2)} MB`);
+    logger.log(`Original video size: ${originalSize.toFixed(2)} MB`);
+
+    // Calculate dynamic timeout: 5 seconds per MB, minimum 60s, maximum 180s
+    const COMPRESSION_TIMEOUT = Math.max(60000, Math.min(180000, originalSize * 5000));
+    logger.log(`Compression timeout set to: ${COMPRESSION_TIMEOUT / 1000}s`);
 
     // Convert bitrate from Mbps to bps (bits per second)
     const bitrateInBps = bitrate * 1000000;
@@ -41,7 +44,7 @@ export async function compressVideo(
         minimumFileSizeForCompress: 0, // Always compress
       },
       (progress) => {
-        console.log('Compression progress:', `${(progress * 100).toFixed(1)}%`);
+        logger.log('Compression progress:', `${(progress * 100).toFixed(1)}%`);
       }
     );
 
@@ -56,12 +59,12 @@ export async function compressVideo(
     const compressedSize = ('size' in compressedInfo ? compressedInfo.size : 0) / (1024 * 1024);
     const compressionRatio = ((1 - compressedSize / originalSize) * 100).toFixed(1);
 
-    console.log(`Compressed video size: ${compressedSize.toFixed(2)} MB`);
-    console.log(`Compression ratio: ${compressionRatio}%`);
+    logger.log(`Compressed video size: ${compressedSize.toFixed(2)} MB`);
+    logger.log(`Compression ratio: ${compressionRatio}%`);
 
     return compressedUri;
   } catch (error) {
-    console.error('Error compressing video:', error);
+    logger.error('Error compressing video:', error);
     throw new Error(`Video compression failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
   }
 }
@@ -77,7 +80,7 @@ export async function generateThumbnail(
   timeMs: number = 0
 ): Promise<string> {
   try {
-    console.log('Generating thumbnail for:', videoUri);
+    logger.log('Generating thumbnail for:', videoUri);
 
     const { uri } = await VideoThumbnails.getThumbnailAsync(
       videoUri,
@@ -87,10 +90,10 @@ export async function generateThumbnail(
       }
     );
 
-    console.log('Thumbnail generated:', uri);
+    logger.log('Thumbnail generated:', uri);
     return uri;
   } catch (error) {
-    console.error('Error generating thumbnail:', error);
+    logger.error('Error generating thumbnail:', error);
     throw new Error(`Thumbnail generation failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
   }
 }
@@ -108,19 +111,19 @@ export async function uploadThumbnail(
   videoFileName: string
 ): Promise<string> {
   try {
-    console.log('Starting thumbnail upload:', thumbnailUri);
+    logger.log('Starting thumbnail upload:', thumbnailUri);
 
     // Read the thumbnail as base64
     const base64 = await FileSystem.readAsStringAsync(thumbnailUri, {
       encoding: 'base64',
     });
 
-    console.log('Thumbnail read as base64, length:', base64.length);
+    logger.log('Thumbnail read as base64, length:', base64.length);
 
     // Generate filename to match video
     const fileName = `${userId}/${videoFileName}_thumb.jpg`;
 
-    console.log('Uploading thumbnail to:', fileName);
+    logger.log('Uploading thumbnail to:', fileName);
 
     // Decode base64 to arraybuffer
     const arrayBuffer = decode(base64);
@@ -134,22 +137,22 @@ export async function uploadThumbnail(
       });
 
     if (error) {
-      console.error('Error uploading thumbnail:', error);
+      logger.error('Error uploading thumbnail:', error);
       throw new Error(`Failed to upload thumbnail: ${error.message}`);
     }
 
-    console.log('Thumbnail uploaded successfully:', data);
+    logger.log('Thumbnail uploaded successfully:', data);
 
     // Get public URL
     const { data: urlData } = supabase.storage
       .from('blip-videos')
       .getPublicUrl(fileName);
 
-    console.log('Thumbnail public URL:', urlData.publicUrl);
+    logger.log('Thumbnail public URL:', urlData.publicUrl);
 
     return urlData.publicUrl;
   } catch (error) {
-    console.error('Error in uploadThumbnail:', error);
+    logger.error('Error in uploadThumbnail:', error);
     throw error;
   }
 }
@@ -159,18 +162,30 @@ export async function uploadThumbnail(
  * @param videoUri - Local URI of the video file
  * @param userId - User ID for organizing files
  * @param videoFileName - Name of the associated video file (without extension)
- * @param timeMs - Time in milliseconds to extract the frame (default: 1000ms)
+ * @param timeMs - Time in milliseconds to extract the frame (default: 2000ms for better preview)
  * @returns Public URL of the uploaded thumbnail
  */
 export async function processVideoThumbnail(
   videoUri: string,
   userId: string,
   videoFileName: string,
-  timeMs: number = 1000
+  timeMs: number = 2000
 ): Promise<string> {
   try {
-    // Generate thumbnail
-    const thumbnailUri = await generateThumbnail(videoUri, timeMs);
+    // Try generating thumbnail at specified time first
+    let thumbnailUri: string;
+    try {
+      thumbnailUri = await generateThumbnail(videoUri, timeMs);
+    } catch (error) {
+      logger.warn(`Thumbnail generation at ${timeMs}ms failed, trying 1000ms:`, error);
+      // Fallback to 1 second if specified time fails
+      try {
+        thumbnailUri = await generateThumbnail(videoUri, 1000);
+      } catch (fallbackError) {
+        logger.error('Thumbnail generation completely failed:', fallbackError);
+        throw new Error('Failed to generate thumbnail at any timestamp');
+      }
+    }
 
     // Upload thumbnail
     const thumbnailUrl = await uploadThumbnail(thumbnailUri, userId, videoFileName);
@@ -178,15 +193,15 @@ export async function processVideoThumbnail(
     // Clean up temporary thumbnail file
     try {
       await FileSystem.deleteAsync(thumbnailUri, { idempotent: true });
-      console.log('Temporary thumbnail deleted');
+      logger.log('Temporary thumbnail deleted');
     } catch (cleanupError) {
-      console.warn('Failed to delete temporary thumbnail:', cleanupError);
+      logger.warn('Failed to delete temporary thumbnail:', cleanupError);
       // Non-critical error, don't throw
     }
 
     return thumbnailUrl;
   } catch (error) {
-    console.error('Error in processVideoThumbnail:', error);
+    logger.error('Error in processVideoThumbnail:', error);
     throw error;
   }
 }
@@ -227,7 +242,7 @@ export async function validateVideoSize(
       sizeMB,
     };
   } catch (error) {
-    console.error('Error validating video size:', error);
+    logger.error('Error validating video size:', error);
     return {
       isValid: false,
       sizeMB: 0,

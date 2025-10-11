@@ -4,9 +4,12 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Video, ResizeMode } from 'expo-av';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as Location from 'expo-location';
+import * as FileSystem from 'expo-file-system';
+import * as Haptics from 'expo-haptics';
 import { uploadVideo } from '../../lib/services/storage';
 import { createBlip } from '../../lib/services/blips';
 import { supabase } from '../../lib/supabase';
+import { logger } from '../../lib/utils/logger';
 
 export default function RecordScreen() {
   const router = useRouter();
@@ -39,6 +42,25 @@ export default function RecordScreen() {
     if (!cameraRef.current || isRecordingRef.current) return;
 
     try {
+      // Heavy haptic feedback when starting recording
+      try {
+        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+      } catch (error) {
+        // Haptics may not be available on all devices
+      }
+
+      // Check available storage before recording
+      const fileSystemInfo = await FileSystem.getFreeDiskStorageAsync();
+      const freeSpaceMB = fileSystemInfo / (1024 * 1024);
+
+      if (freeSpaceMB < 50) {
+        Alert.alert(
+          'Insufficient Storage',
+          `You need at least 50MB of free space to record a video. You have ${freeSpaceMB.toFixed(1)}MB available.`
+        );
+        return;
+      }
+
       isRecordingRef.current = true;
       setIsRecording(true);
       setRecordingTime(0);
@@ -58,16 +80,36 @@ export default function RecordScreen() {
         maxDuration: 20,
       });
 
-      if (video) {
+      if (video && video.uri) {
         setVideoUri(video.uri);
+      } else {
+        throw new Error('Recording completed but no video URI returned');
       }
     } catch (error) {
-      console.error('Error recording video:', error);
-      Alert.alert('Error', 'Failed to record video');
+      logger.error('Error recording video:', error);
+
+      // Provide specific error messages
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+
+      if (errorMessage.includes('storage') || errorMessage.includes('space')) {
+        Alert.alert('Storage Error', 'Insufficient storage space to record video.');
+      } else if (errorMessage.includes('camera')) {
+        Alert.alert('Camera Error', 'Failed to access camera. Please check permissions.');
+      } else if (errorMessage.includes('codec')) {
+        Alert.alert('Recording Error', 'Video encoding failed. Please try again.');
+      } else {
+        Alert.alert('Recording Failed', 'An error occurred while recording. Please try again.');
+      }
+
+      // Complete state cleanup
       isRecordingRef.current = false;
       setIsRecording(false);
+      setRecordingTime(0);
+      setVideoUri(null);
+
       if (timerRef.current) {
         clearInterval(timerRef.current);
+        timerRef.current = null;
       }
     }
   };
@@ -76,14 +118,24 @@ export default function RecordScreen() {
     if (!cameraRef.current || !isRecordingRef.current) return;
 
     try {
+      // Heavy haptic feedback when stopping recording
+      try {
+        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+      } catch (error) {
+        // Haptics may not be available on all devices
+      }
+
       await cameraRef.current.stopRecording();
+    } catch (error) {
+      logger.error('Error stopping recording:', error);
+    } finally {
+      // Always clean up state and timer, regardless of success/failure
       isRecordingRef.current = false;
       setIsRecording(false);
       if (timerRef.current) {
         clearInterval(timerRef.current);
+        timerRef.current = null;
       }
-    } catch (error) {
-      console.error('Error stopping recording:', error);
     }
   };
 
@@ -119,9 +171,17 @@ export default function RecordScreen() {
 
   useEffect(() => {
     return () => {
+      // Stop recording if active
+      if (isRecordingRef.current) {
+        stopRecording();
+      }
+
+      // Clear timer
       if (timerRef.current) {
         clearInterval(timerRef.current);
+        timerRef.current = null;
       }
+
       // Unload video when component unmounts for proper memory cleanup
       if (videoRef.current) {
         videoRef.current.unloadAsync().catch(() => {});
@@ -154,7 +214,14 @@ export default function RecordScreen() {
     setSelectedPrivacy(null);
   };
 
-  const handlePrivacySelection = (privacy: 'public' | 'friends_only') => {
+  const handlePrivacySelection = async (privacy: 'public' | 'friends_only') => {
+    // Light haptic feedback for privacy selection
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
     setSelectedPrivacy(privacy);
     setShowPostOptionsModal(true);
   };
@@ -181,6 +248,9 @@ export default function RecordScreen() {
   const handlePostNow = async () => {
     if (!videoUri || !selectedPrivacy) return;
 
+    // Store videoUri for cleanup
+    const recordedVideoUri = videoUri;
+
     // Pause video before uploading
     if (videoRef.current) {
       await videoRef.current.pauseAsync();
@@ -189,7 +259,7 @@ export default function RecordScreen() {
     setIsUploading(true);
 
     try {
-      console.log('Starting post process...');
+      logger.log('Starting post process...');
 
       // Check if user is authenticated
       const { data: { user } } = await supabase.auth.getUser();
@@ -201,7 +271,7 @@ export default function RecordScreen() {
         return;
       }
 
-      console.log('User authenticated:', user.id);
+      logger.log('User authenticated:', user.id);
 
       // Request location permission
       const { status } = await Location.requestForegroundPermissionsAsync();
@@ -213,12 +283,12 @@ export default function RecordScreen() {
         return;
       }
 
-      console.log('Getting location...');
+      logger.log('Getting location...');
       // Get current location
       const location = await Location.getCurrentPositionAsync({});
-      console.log('Location obtained:', location.coords.latitude, location.coords.longitude);
+      logger.log('Location obtained:', location.coords.latitude, location.coords.longitude);
 
-      console.log('Starting video upload...');
+      logger.log('Starting video upload...');
       // Upload video to Supabase Storage with compression and thumbnail generation
       // Add timeout to entire upload process
       const uploadPromise = uploadVideo(videoUri, user.id);
@@ -227,9 +297,9 @@ export default function RecordScreen() {
       });
 
       const { videoUrl, thumbnailUrl } = await Promise.race([uploadPromise, timeoutPromise]);
-      console.log('Video uploaded successfully');
+      logger.log('Video uploaded successfully');
 
-      console.log('Creating blip in database...');
+      logger.log('Creating blip in database...');
       // Save blip to database with visibility
       await createBlip({
         video_url: videoUrl,
@@ -241,21 +311,46 @@ export default function RecordScreen() {
         is_scheduled: false,
       });
 
-      console.log('Blip created successfully, navigating home...');
+      // CLEANUP: Delete original recorded video file
+      try {
+        await FileSystem.deleteAsync(recordedVideoUri, { idempotent: true });
+        logger.log('Cleaned up recorded video file');
+      } catch (cleanupError) {
+        logger.warn('Failed to cleanup recorded video:', cleanupError);
+        // Don't fail the whole operation for cleanup errors
+      }
+
+      // Success haptic feedback for successful blip creation
+      try {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (error) {
+        // Haptics may not be available on all devices
+      }
+
+      logger.log('Blip created successfully, navigating home...');
       // Navigate back to home screen - the map will auto-refresh via useFocusEffect
-      router.replace('/(tabs)');
+      router.replace('/tabs');
     } catch (error) {
-      console.error('Error uploading blip:', error);
+      logger.error('Error uploading blip:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
       Alert.alert('Upload Failed', `Failed to upload blip: ${errorMessage}\n\nPlease try again.`);
+      // Don't delete video on error so user can retry
       setIsUploading(false);
       setShowPostOptionsModal(false);
     }
   };
 
-  const toggleCameraFacing = () => {
+  const toggleCameraFacing = async () => {
     // Don't flip if recording - use double tap instead
     if (isRecordingRef.current) return;
+
+    // Light haptic feedback for camera flip
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
     setFacing(current => (current === 'back' ? 'front' : 'back'));
   };
 

@@ -18,6 +18,7 @@ import {
 } from '@/lib/constants/theme';
 
 type ButtonVariant = 'primary' | 'secondary' | 'outline';
+type HapticFeedbackType = 'light' | 'medium' | 'heavy';
 
 interface ButtonProps {
   label: string;
@@ -29,6 +30,7 @@ interface ButtonProps {
   style?: ViewStyle;
   textStyle?: TextStyle;
   hapticFeedback?: boolean;
+  hapticType?: HapticFeedbackType;
 }
 
 export const Button: React.FC<ButtonProps> = ({
@@ -41,13 +43,24 @@ export const Button: React.FC<ButtonProps> = ({
   style,
   textStyle,
   hapticFeedback = true,
+  hapticType = 'medium',
 }) => {
-  const handlePress = () => {
+  const handlePress = async () => {
     if (disabled || loading) return;
 
-    // Trigger haptic feedback on press
+    // Trigger haptic feedback on press with configurable intensity
     if (hapticFeedback) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      try {
+        const feedbackStyle = {
+          light: Haptics.ImpactFeedbackStyle.Light,
+          medium: Haptics.ImpactFeedbackStyle.Medium,
+          heavy: Haptics.ImpactFeedbackStyle.Heavy,
+        }[hapticType];
+
+        await Haptics.impactAsync(feedbackStyle);
+      } catch (error) {
+        // Haptics may not be available on all devices, fail silently
+      }
     }
 
     onPress();

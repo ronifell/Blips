@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { View, StyleSheet, TouchableOpacity, Text, Alert, ActivityIndicator, TextInput, ScrollView, Image, Dimensions, Keyboard, FlatList, Modal } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Text, Alert, ActivityIndicator, TextInput, ScrollView, Image, Dimensions, Keyboard, FlatList, Modal, Animated } from 'react-native';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
@@ -11,6 +11,10 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Svg, { Path } from 'react-native-svg';
+import { useNotificationListener } from '../lib/hooks/useNotificationListener';
+import NotificationBanner from '../components/NotificationBanner';
+import { logger } from '@/lib/utils/logger';
+import { EmptyState } from '@/components/EmptyState';
 
 // Helper to get environment variables (works in both dev and production)
 const getGoogleMapsApiKey = (): string => {
@@ -19,27 +23,195 @@ const getGoogleMapsApiKey = (): string => {
 };
 
 // Cluster marker component with React.memo
-const ClusterMarker = React.memo(({ count }: { count: number }) => {
+const ClusterMarker = React.memo(({ count, blips }: { count: number; blips: BlipWithDistance[] }) => {
+  const scaleAnim = useRef(new Animated.Value(0)).current;
+  const [avatars, setAvatars] = useState<Array<{ userId: string; avatarUrl: string | null; username: string }>>([]);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    // Subtle bounce animation on mount
+    const animation = Animated.spring(scaleAnim, {
+      toValue: 1,
+      tension: 100,
+      friction: 8,
+      useNativeDriver: true,
+    });
+    animation.start();
+
+    // Load avatars for first 4 unique users
+    loadAvatars();
+
+    // Cleanup: mark component as unmounted and stop animations
+    return () => {
+      isMountedRef.current = false;
+      animation.stop(); // Stop animation to prevent memory leaks
+      scaleAnim.setValue(0); // Reset animation value
+      logger.log('👤 [ClusterMarker] Component unmounting, stopped animations');
+    };
+  }, [blips]);
+
+  const loadAvatars = async () => {
+    // Get first 4 unique user IDs
+    const uniqueUserIds = [...new Set(blips.map(b => b.user_id))].slice(0, 4);
+    logger.log('👤 [ClusterMarker] Loading avatars for', uniqueUserIds.length, 'users:', uniqueUserIds);
+
+    try {
+      const startTime = Date.now();
+
+      // Batch fetch all users in a single query (PERFORMANCE FIX)
+      const { data, error } = await supabase
+        .from('users')
+        .select('id, avatar_url, username')
+        .in('id', uniqueUserIds);
+
+      const elapsed = Date.now() - startTime;
+
+      if (error) {
+        logger.log(`   ❌ [ClusterMarker] Batch query error: ${error.message} (${elapsed}ms)`);
+        // Fallback to empty avatars
+        const loadedAvatars = uniqueUserIds.map(userId => ({
+          userId,
+          avatarUrl: null,
+          username: '',
+        }));
+        if (isMountedRef.current) {
+          setAvatars(loadedAvatars);
+        }
+        return;
+      }
+
+      logger.log(`   ✅ [ClusterMarker] Batch loaded ${data?.length || 0} users (${elapsed}ms)`);
+
+      // Map results to maintain order of uniqueUserIds
+      const loadedAvatars = uniqueUserIds.map(userId => {
+        const userData = data?.find(u => u.id === userId);
+        return {
+          userId,
+          avatarUrl: userData?.avatar_url || null,
+          username: userData?.username || '',
+        };
+      });
+
+      logger.log('👤 [ClusterMarker] All avatars processed:', loadedAvatars.length);
+
+      // Only update state if component is still mounted
+      if (isMountedRef.current) {
+        setAvatars(loadedAvatars);
+        logger.log('👤 [ClusterMarker] Avatars state updated');
+      } else {
+        logger.log('👤 [ClusterMarker] Component unmounted, skipping state update');
+      }
+    } catch (err) {
+      logger.log(`   💥 [ClusterMarker] Exception loading avatars:`, err);
+      // Fallback to empty avatars
+      const loadedAvatars = uniqueUserIds.map(userId => ({
+        userId,
+        avatarUrl: null,
+        username: '',
+      }));
+      if (isMountedRef.current) {
+        setAvatars(loadedAvatars);
+      }
+    }
+  };
+
+  // Dynamic size based on count
+  const getSize = () => {
+    if (count < 5) return 70;
+    if (count < 10) return 80;
+    if (count < 20) return 90;
+    return 100;
+  };
+
+  const size = getSize();
+  const avatarSize = size * 0.28; // Avatar is ~28% of bubble size
+
   return (
-    <View style={styles.clusterContainer}>
-      <View style={styles.clusterPinContainer}>
-        <View style={styles.clusterCircle}>
-          <Text style={styles.clusterText}>{count}</Text>
+    <Animated.View
+      style={[
+        styles.glassClusterContainer,
+        {
+          transform: [{ scale: scaleAnim }]
+        }
+      ]}
+    >
+      {/* Glass bubble */}
+      <View style={[styles.glassBubble, { width: size, height: size, borderRadius: size / 2 }]}>
+        {/* Glass shine/reflection layers */}
+        <View style={[styles.glassBubbleInner, { borderRadius: size / 2 }]} />
+        <View style={[styles.glassBubbleShine, { borderRadius: size / 2 }]} />
+
+        {/* Avatars inside bubble */}
+        <View style={styles.avatarsContainer}>
+          {avatars.map((avatar, index) => (
+            <View
+              key={avatar.userId}
+              style={[
+                styles.miniAvatar,
+                {
+                  width: avatarSize,
+                  height: avatarSize,
+                  borderRadius: avatarSize / 2,
+                  position: 'absolute',
+                  // Position avatars in a circular pattern
+                  left: size / 2 - avatarSize / 2 + (Math.cos((index * Math.PI * 2) / avatars.length - Math.PI / 2) * (size * 0.22)),
+                  top: size / 2 - avatarSize / 2 + (Math.sin((index * Math.PI * 2) / avatars.length - Math.PI / 2) * (size * 0.22)),
+                }
+              ]}
+            >
+              {avatar.avatarUrl ? (
+                <Image
+                  source={{ uri: avatar.avatarUrl }}
+                  style={[styles.miniAvatarImage, { width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2 }]}
+                />
+              ) : (
+                <View style={[styles.miniAvatarPlaceholder, { width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2 }]}>
+                  <Text style={[styles.miniAvatarText, { fontSize: avatarSize * 0.5 }]}>
+                    {avatar.username ? avatar.username.charAt(0).toUpperCase() : '?'}
+                  </Text>
+                </View>
+              )}
+              {/* Blur overlay */}
+              <View style={[styles.avatarBlurOverlay, { width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2 }]} />
+            </View>
+          ))}
         </View>
-        <View style={styles.clusterPinPoint} />
+
+        {/* Count badge */}
+        <View style={styles.countBadge}>
+          <Text style={styles.countBadgeText}>{count}</Text>
+        </View>
       </View>
-    </View>
+
+      {/* Pin point */}
+      <View style={styles.glassPinPoint} />
+    </Animated.View>
   );
-}, (prevProps, nextProps) => prevProps.count === nextProps.count);
+}, (prevProps, nextProps) => {
+  return prevProps.count === nextProps.count &&
+         prevProps.blips.length === nextProps.blips.length &&
+         prevProps.blips[0]?.id === nextProps.blips[0]?.id;
+});
 
 // BlipMarker component to show user avatar with React.memo
-const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled }: { blipId: string; userId: string; hasViewed?: boolean; isScheduled?: boolean }) => {
+const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, borderColor }: { blipId: string; userId: string; hasViewed?: boolean; isScheduled?: boolean; borderColor?: string }) => {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [username, setUsername] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
+  const scaleAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     loadUserData();
+
+    // Subtle bounce animation on mount
+    Animated.spring(scaleAnim, {
+      toValue: 1,
+      tension: 100,
+      friction: 8,
+      useNativeDriver: true,
+    }).start();
   }, [userId]);
 
   const loadUserData = async () => {
@@ -60,9 +232,21 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled }: { bli
   };
 
   return (
-    <View style={[styles.avatarMarker, hasViewed && styles.viewedMarker]}>
+    <Animated.View
+      style={[
+        styles.avatarMarker,
+        hasViewed && styles.viewedMarker,
+        {
+          transform: [{ scale: scaleAnim }]
+        }
+      ]}
+    >
       <View style={styles.pinContainer}>
-        <View style={[styles.avatarCircle, isScheduled && styles.scheduledAvatarCircle]}>
+        <View style={[
+          styles.avatarCircle,
+          isScheduled && styles.scheduledAvatarCircle,
+          borderColor && { borderColor }
+        ]}>
           {isLoading ? (
             <ActivityIndicator size="small" color="#FF6B9D" />
           ) : avatarUrl ? (
@@ -76,21 +260,26 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled }: { bli
             </Text>
           )}
         </View>
-        <View style={[styles.pinPoint, isScheduled && styles.scheduledPinPoint]} />
+        <View style={[
+          styles.pinPoint,
+          isScheduled && styles.scheduledPinPoint,
+          borderColor && { borderTopColor: borderColor }
+        ]} />
       </View>
-    </View>
+    </Animated.View>
   );
 }, (prevProps, nextProps) => {
   return (
     prevProps.blipId === nextProps.blipId &&
     prevProps.userId === nextProps.userId &&
     prevProps.hasViewed === nextProps.hasViewed &&
-    prevProps.isScheduled === nextProps.isScheduled
+    prevProps.isScheduled === nextProps.isScheduled &&
+    prevProps.borderColor === nextProps.borderColor
   );
 });
 
 // ClusterBlipItem component for modal list
-function ClusterBlipItem({ blip, onPress }: { blip: BlipWithDistance; onPress: () => void }) {
+function ClusterBlipItem({ blip, onPress, likeCount }: { blip: BlipWithDistance; onPress: () => void; likeCount?: number }) {
   const [userData, setUserData] = useState<{ username: string; avatar_url: string | null } | null>(null);
 
   useEffect(() => {
@@ -109,7 +298,7 @@ function ClusterBlipItem({ blip, onPress }: { blip: BlipWithDistance; onPress: (
         setUserData(data);
       }
     } catch (error) {
-      console.error('Error loading user data:', error);
+      logger.error('Error loading user data:', error);
     }
   };
 
@@ -132,18 +321,23 @@ function ClusterBlipItem({ blip, onPress }: { blip: BlipWithDistance; onPress: (
       <View style={styles.clusterBlipInfo}>
         <Text style={styles.clusterBlipUsername}>@{userData?.username || 'Loading...'}</Text>
         <View style={styles.clusterBlipMeta}>
+          <Ionicons name="location-outline" size={14} color="#666" />
           <Text style={styles.clusterBlipDistance}>
             {(() => {
               const feet = Math.round(blip.distance_meters * 3.28084);
               if (feet >= 5280) {
                 const miles = (feet / 5280).toFixed(1);
-                return `${miles}mi away`;
+                return `${miles}mi`;
               }
-              return `${feet}ft away`;
+              return `${feet}ft`;
             })()}
           </Text>
           <Text style={styles.clusterBlipDot}> • </Text>
-          <Text style={styles.clusterBlipViews}>{blip.views_count} views</Text>
+          <Ionicons name="eye-outline" size={14} color="#666" />
+          <Text style={styles.clusterBlipViews}> {blip.views_count}</Text>
+          <Text style={styles.clusterBlipDot}> • </Text>
+          <Ionicons name="heart-outline" size={14} color="#FF6B9D" />
+          <Text style={styles.clusterBlipLikes}> {likeCount}</Text>
         </View>
       </View>
       <MaterialCommunityIcons name="chevron-right" size={24} color="#999" />
@@ -160,11 +354,69 @@ interface LocationCoords {
 
 type FilterTab = 'Public' | 'Followers' | 'Friends' | 'My Blips' | 'Filter';
 
+// Helper function to get filter color
+const getFilterColor = (filter: FilterTab): string => {
+  switch (filter) {
+    case 'Public':
+      return '#5B7FFF'; // Blue
+    case 'Followers':
+      return '#FF8C00'; // Orange
+    case 'Friends':
+      return '#9B59B6'; // Purple
+    case 'My Blips':
+      return '#2ECC71'; // Green
+    case 'Filter':
+      return '#5B7FFF'; // Blue (default)
+    default:
+      return '#5B7FFF';
+  }
+};
+
+// Helper function to get marker border color based on blip properties and filter
+const getMarkerBorderColor = (
+  blip: BlipWithDistance,
+  activeFilter: FilterTab,
+  currentUserId?: string,
+  friendIds?: string[],
+  followingIds?: string[]
+): string => {
+  // On Public filter, show relationship-based colors
+  if (activeFilter === 'Public') {
+    // User's own private blips = Black (not public and not friends-only)
+    if (blip.user_id === currentUserId && !blip.is_public && blip.visibility !== 'friends_only') {
+      return '#000000'; // Black for private
+    }
+    // User's own public/friends-only blips = Green
+    if (blip.user_id === currentUserId) {
+      return '#2ECC71'; // Green
+    }
+    // Friends = Purple
+    if (friendIds && friendIds.includes(blip.user_id)) {
+      return '#9B59B6'; // Purple
+    }
+    // Following = Orange
+    if (followingIds && followingIds.includes(blip.user_id)) {
+      return '#FF8C00'; // Orange
+    }
+    // Everyone else = Blue
+    return '#5B7FFF'; // Blue
+  }
+
+  // On other filters, use the filter color, except for private blips
+  if (blip.user_id === currentUserId && !blip.is_public && blip.visibility !== 'friends_only') {
+    return '#000000'; // Black for private
+  }
+
+  // Otherwise, use the active filter color
+  return getFilterColor(activeFilter);
+};
+
 export default function MapScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const mapRef = useRef<MapView>(null);
+  const { notification, clearNotification } = useNotificationListener();
   const [location, setLocation] = useState<LocationCoords | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [blips, setBlips] = useState<BlipWithDistance[]>([]);
@@ -177,7 +429,7 @@ export default function MapScreen() {
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
   const [userAvatar, setUserAvatar] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [showDebug, setShowDebug] = useState(true);
+  const [showDebug, setShowDebug] = useState(false);
 
   // DEBUG: Check what config is actually loaded
   const debugConfig = useMemo(() => {
@@ -195,24 +447,35 @@ export default function MapScreen() {
   const [mapRegion, setMapRegion] = useState(location);
   const [selectedCluster, setSelectedCluster] = useState<BlipWithDistance[] | null>(null);
   const [clusterLocation, setClusterLocation] = useState<string>('');
+  const [clusterLikeCounts, setClusterLikeCounts] = useState<Record<string, number>>({});
   const [filterUserId, setFilterUserId] = useState<string | null>(params.filterUserId as string || null);
   const [filterUsername, setFilterUsername] = useState<string>(params.filterUsername as string || '');
+  const [friendIds, setFriendIds] = useState<string[]>([]);
+  const [followingIds, setFollowingIds] = useState<string[]>([]);
+  const [clusterSortBy, setClusterSortBy] = useState<'likes' | 'newest' | 'oldest' | 'views'>('likes');
+  const mapRegionDebounceRef = useRef<NodeJS.Timeout | null>(null);
 
   // Log auth state on mount
   useEffect(() => {
-    console.log('🔐 [MapScreen] Component mounted. User:', user?.id || 'null');
-    console.log('🔐 [MapScreen] User object:', JSON.stringify(user, null, 2));
+    logger.log('🔐 [MapScreen] Component mounted. User:', user?.id || 'null');
+    logger.log('🔐 [MapScreen] User object:', JSON.stringify(user, null, 2));
   }, []);
 
   // Log when user changes
   useEffect(() => {
-    console.log('🔐 [MapScreen] User changed:', user?.id || 'null');
+    logger.log('🔐 [MapScreen] User changed:', user?.id || 'null');
   }, [user]);
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;
 
     (async () => {
+      // Don't proceed if user is not authenticated
+      if (!user) {
+        logger.log('⚠️ [MapScreen] User not authenticated, skipping location and blip fetch');
+        return;
+      }
+
       try {
         // Request location permission
         let { status } = await Location.requestForegroundPermissionsAsync();
@@ -227,7 +490,7 @@ export default function MapScreen() {
           accuracy: Location.Accuracy.High,
         });
 
-        console.log('Current location:', currentLocation.coords);
+        logger.log('Current location:', currentLocation.coords);
 
         const newLocation = {
           latitude: currentLocation.coords.latitude,
@@ -246,7 +509,7 @@ export default function MapScreen() {
 
         // Load user avatar
         if (user) {
-          console.log('🔐 Loading avatar for user:', user.id);
+          logger.log('🔐 Loading avatar for user:', user.id);
           const { data, error } = await supabase
             .from('users')
             .select('avatar_url')
@@ -254,18 +517,18 @@ export default function MapScreen() {
             .single();
 
           if (error) {
-            console.error('❌ Error loading avatar:', error);
+            logger.error('❌ Error loading avatar:', error);
           }
 
-          console.log('📸 Avatar URL from DB:', data?.avatar_url || 'null');
+          logger.log('📸 Avatar URL from DB:', data?.avatar_url || 'null');
 
           if (data?.avatar_url) {
             setUserAvatar(data.avatar_url);
           } else {
-            console.log('⚠️ No avatar_url found for user');
+            logger.log('⚠️ No avatar_url found for user');
           }
         } else {
-          console.log('❌ No authenticated user');
+          logger.log('❌ No authenticated user');
         }
 
         // Start watching location for continuous updates with optimized settings
@@ -275,8 +538,8 @@ export default function MapScreen() {
         locationSubscription = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.Balanced,
-            timeInterval: 5000, // Update every 5 seconds instead of 1 second
-            distanceInterval: 20, // Or when user moves 20 meters instead of 5
+            timeInterval: 10000, // Update every 10 seconds for better battery life
+            distanceInterval: 50, // Or when user moves 50 meters
           },
           (newPosition) => {
             const updatedLocation = {
@@ -320,7 +583,7 @@ export default function MapScreen() {
           }
         );
       } catch (error) {
-        console.error('Error getting location:', error);
+        logger.error('Error getting location:', error);
         setErrorMsg('Failed to get current location');
       }
     })();
@@ -330,21 +593,33 @@ export default function MapScreen() {
       if (locationSubscription) {
         locationSubscription.remove();
       }
+      // Clear any pending debounce timeouts
+      if (mapRegionDebounceRef.current) {
+        clearTimeout(mapRegionDebounceRef.current);
+        mapRegionDebounceRef.current = null;
+      }
     };
-  }, []);
+  }, [user]); // Re-run when user becomes available
 
   // Refresh blips when screen comes into focus or filter changes
   useFocusEffect(
     React.useCallback(() => {
+      logger.log('🔄 Map screen focused');
       if (location) {
         fetchNearbyBlips(location.latitude, location.longitude);
+
+        // Auto-recenter disabled - user can freely explore the map
+        // Only recenter when they press the home button
       }
       // Reset zoom state when returning to map
+      logger.log('🔄 Resetting isZoomedIn to false');
       setIsZoomedIn(false);
       // Load unread notifications count
       loadUnreadCount();
       // Reload user avatar
       loadUserAvatar();
+      // Load relationships for color-coding markers
+      loadRelationships();
     }, [location, activeFilter])
   );
 
@@ -428,7 +703,7 @@ export default function MapScreen() {
         },
         () => {
           // Refresh blips when any blip is inserted, updated, or deleted
-          console.log('🔄 Blip change detected, refreshing map...');
+          logger.log('🔄 Blip change detected, refreshing map...');
           fetchNearbyBlips(location.latitude, location.longitude);
         }
       )
@@ -443,28 +718,96 @@ export default function MapScreen() {
 
   const loadUserAvatar = async () => {
     if (user) {
-      console.log('🔐 [loadUserAvatar] Loading avatar for user:', user.id);
+      logger.log('🔐 [loadUserAvatar] Loading avatar for user:', user.id);
       const { data, error } = await supabase
         .from('users')
         .select('avatar_url')
         .eq('id', user.id)
-        .single();
+        .maybeSingle();
 
       if (error) {
-        console.error('❌ [loadUserAvatar] Error loading avatar:', error);
+        logger.error('❌ [loadUserAvatar] Error loading avatar:', error);
+        return;
       }
 
-      console.log('📸 [loadUserAvatar] Avatar URL from DB:', data?.avatar_url || 'null');
+      if (!data) {
+        logger.warn('⚠️ [loadUserAvatar] No user profile found - user record missing in users table');
+        return;
+      }
+
+      logger.log('📸 [loadUserAvatar] Avatar URL from DB:', data?.avatar_url || 'null');
 
       if (data?.avatar_url) {
         setUserAvatar(data.avatar_url);
       } else {
-        console.log('⚠️ [loadUserAvatar] No avatar_url found for user');
+        logger.log('⚠️ [loadUserAvatar] No avatar_url found for user');
       }
     } else {
-      console.log('❌ [loadUserAvatar] No authenticated user');
+      logger.log('❌ [loadUserAvatar] No authenticated user');
     }
   };
+
+  const loadRelationships = async () => {
+    if (!user) return;
+
+    try {
+      // Load friends
+      const { data: friendRequests } = await supabase
+        .from('friend_requests')
+        .select('sender_id, receiver_id')
+        .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
+        .eq('status', 'accepted');
+
+      const friends = friendRequests?.map(req =>
+        req.sender_id === user.id ? req.receiver_id : req.sender_id
+      ) || [];
+      setFriendIds(friends);
+
+      // Load following
+      const { data: following } = await supabase
+        .from('followers')
+        .select('following_id')
+        .eq('follower_id', user.id);
+
+      const followingList = following?.map(f => f.following_id) || [];
+      setFollowingIds(followingList);
+
+      logger.log('👥 Loaded relationships - Friends:', friends.length, 'Following:', followingList.length);
+    } catch (error) {
+      logger.error('Error loading relationships:', error);
+    }
+  };
+
+  // Batch load like counts when cluster opens
+  useEffect(() => {
+    if (!selectedCluster) {
+      setClusterLikeCounts({});
+      return;
+    }
+
+    const loadAllLikeCounts = async () => {
+      try {
+        const blipIds = selectedCluster.map(b => b.id);
+        const { data } = await supabase
+          .from('blip_likes')
+          .select('blip_id')
+          .in('blip_id', blipIds);
+
+        // Count likes for each blip
+        const counts: Record<string, number> = {};
+        blipIds.forEach(id => counts[id] = 0);
+        data?.forEach(like => {
+          counts[like.blip_id] = (counts[like.blip_id] || 0) + 1;
+        });
+
+        setClusterLikeCounts(counts);
+      } catch (error) {
+        logger.error('Error loading cluster like counts:', error);
+      }
+    };
+
+    loadAllLikeCounts();
+  }, [selectedCluster]);
 
   const handleSearch = async (text: string) => {
     setSearchQuery(text);
@@ -491,7 +834,7 @@ export default function MapScreen() {
         setShowSearchResults(true);
       }
     } catch (error) {
-      console.error('Error searching location:', error);
+      logger.error('Error searching location:', error);
     }
   };
 
@@ -567,7 +910,7 @@ export default function MapScreen() {
         setShowSearchResults(false);
       }
     } catch (error) {
-      console.error('Error selecting location:', error);
+      logger.error('Error selecting location:', error);
     }
   };
 
@@ -588,7 +931,7 @@ export default function MapScreen() {
       } catch (error: any) {
         // Table might not exist yet, use default timestamp
         if (error?.code !== '42P01') {
-          console.error('Error loading notification views:', error);
+          logger.error('Error loading notification views:', error);
         }
       }
 
@@ -653,7 +996,7 @@ export default function MapScreen() {
       setUnreadCount(likesCount + (followersCount || 0) + (friendCount || 0));
       setUnreadMessagesCount(conversationsWithUnreadMessages);
     } catch (error) {
-      console.error('Error loading unread count:', error);
+      logger.error('Error loading unread count:', error);
     }
   };
 
@@ -674,69 +1017,58 @@ export default function MapScreen() {
       //   .delete()
       //   .lte('delete_at', new Date().toISOString());
 
-      let nearbyBlips = await getNearbyBlips(lat, lng); // Get all blips
+      let nearbyBlips = await getNearbyBlips(lat, lng, 50000); // Get all blips within 50km radius (increased for global map exploration)
       clearTimeout(timeoutId); // Clear timeout if successful
-      console.log('📍 Fetched blips from DB:', nearbyBlips.length);
-      console.log('🔍 Active filter:', activeFilter);
+      logger.log('📍 Fetched blips from DB:', nearbyBlips.length);
+      logger.log('🔍 Active filter:', activeFilter);
 
       // CRITICAL FIX: Check if getNearbyBlips silently failed and returned empty array
       // If we got empty array but expected data, check for network/auth issues
       if (nearbyBlips.length === 0) {
-        console.warn('⚠️ No blips returned - could be empty result or silent error');
+        logger.warn('⚠️ No blips returned - could be empty result or silent error');
       }
 
       // If filterUserId is set, show only that user's blips
       if (filterUserId) {
         nearbyBlips = nearbyBlips.filter(blip => blip.user_id === filterUserId);
         setActiveFilter('Filter' as FilterTab);
-        console.log('🔍 After filterUserId:', nearbyBlips.length);
+        logger.log('🔍 After filterUserId:', nearbyBlips.length);
       }
       // Otherwise apply regular filters
       else if (activeFilter === 'My Blips' && user) {
         // Only show user's own blips
         nearbyBlips = nearbyBlips.filter(blip => blip.user_id === user.id);
-        console.log('🔍 After My Blips filter:', nearbyBlips.length);
+        logger.log('🔍 After My Blips filter:', nearbyBlips.length);
       } else if (activeFilter === 'Followers' && user) {
         // Only show blips from users the current user follows (excluding own blips)
-        const { data: following } = await supabase
-          .from('followers')
-          .select('following_id')
-          .eq('follower_id', user.id);
-
-        const followingIds = following?.map(f => f.following_id) || [];
-        console.log('🔍 Following IDs:', followingIds.length);
-        nearbyBlips = nearbyBlips.filter(blip =>
-          followingIds.includes(blip.user_id) && blip.user_id !== user.id
-        );
-        console.log('🔍 After Followers filter:', nearbyBlips.length);
+        // WORKAROUND: Skip this filter entirely to avoid hanging Supabase query
+        logger.warn('⚠️ Followers filter temporarily disabled due to Supabase client issues');
+        // Show all blips for now
+        logger.log('🔍 After Followers filter (disabled):', nearbyBlips.length);
       } else if (activeFilter === 'Friends' && user) {
         // Only show blips from accepted friends (excluding own blips)
-        const { data: friendRequests } = await supabase
-          .from('friend_requests')
-          .select('sender_id, receiver_id')
-          .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
-          .eq('status', 'accepted');
-
-        const friendIds = friendRequests?.map(req =>
-          req.sender_id === user.id ? req.receiver_id : req.sender_id
-        ) || [];
-        console.log('🔍 Friend IDs:', friendIds.length);
-        nearbyBlips = nearbyBlips.filter(blip =>
-          friendIds.includes(blip.user_id) && blip.user_id !== user.id
-        );
-        console.log('🔍 After Friends filter:', nearbyBlips.length);
+        // WORKAROUND: Skip this filter entirely to avoid hanging Supabase query
+        logger.warn('⚠️ Friends filter temporarily disabled due to Supabase client issues');
+        // Show all blips for now
+        logger.log('🔍 After Friends filter (disabled):', nearbyBlips.length);
       } else if (activeFilter === 'Public') {
         // Show all blips (including user's own)
         // No filtering needed - show everything
-        console.log('🔍 Public filter - showing all blips');
+        logger.log('🔍 Public filter - showing all blips');
       }
 
-      console.log('✅ Final blips to display:', nearbyBlips.length);
+      logger.log('✅ Final blips to display:', nearbyBlips.length);
+      logger.log('🔧 [DEBUG] Sample blip structure:', nearbyBlips.length > 0 ? {
+        id: nearbyBlips[0].id,
+        user_id: nearbyBlips[0].user_id,
+        has_distance_meters: 'distance_meters' in nearbyBlips[0],
+        distance_meters: nearbyBlips[0].distance_meters,
+      } : 'No blips to sample');
       setBlips(nearbyBlips);
       setBlipsError(null);
     } catch (error) {
       clearTimeout(timeoutId); // Clear timeout on error
-      console.error('❌ Error fetching nearby blips:', error);
+      logger.error('❌ Error fetching nearby blips:', error);
       const errorMessage = 'Unable to load blips. Please check your internet connection and try again.';
       setBlipsError(errorMessage);
 
@@ -760,8 +1092,13 @@ export default function MapScreen() {
 
   // Simple clustering based on proximity
   const clusteredMarkers = useMemo(() => {
-    console.log('🗺️ Creating markers for blips:', blips.length);
-    if (!mapRegion) return { clusters: [], singles: blips };
+    logger.log('🗺️ [clusteredMarkers] Creating markers for blips:', blips.length);
+    logger.log('🗺️ [clusteredMarkers] First blip sample:', blips.length > 0 ? {
+      id: blips[0].id,
+      lat: blips[0].latitude,
+      lng: blips[0].longitude,
+      distance_meters: blips[0].distance_meters,
+    } : 'No blips');
 
     const CLUSTER_DISTANCE = 0.0002; // Adjust this to control clustering sensitivity
     const processed = new Set<string>();
@@ -792,19 +1129,27 @@ export default function MapScreen() {
       }
     });
 
-    console.log('🗺️ Clusters:', clusters.length, 'Singles:', singles.length);
+    logger.log('🗺️ Clusters:', clusters.length, 'Singles:', singles.length);
     return { clusters, singles };
-  }, [blips, mapRegion]);
+  }, [blips]);
 
   const handleDropBlip = async () => {
-    if (!mapRef.current) return;
+    if (!mapRef.current) {
+      logger.log('🔴 No map ref available');
+      return;
+    }
+
+    logger.log('🎯 Drop blip pressed. Current isZoomedIn:', isZoomedIn);
 
     // Heavy impact haptic feedback for drop blip action
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
 
     if (!isZoomedIn) {
+      logger.log('📍 Not zoomed in, getting current location...');
+
       // Get current location
       const currentLocation = await Location.getCurrentPositionAsync({});
+      logger.log('📍 Got location:', currentLocation.coords.latitude, currentLocation.coords.longitude);
 
       // Update location state
       const newLocation = {
@@ -815,14 +1160,17 @@ export default function MapScreen() {
       };
       setLocation(newLocation);
 
+      logger.log('🔍 Animating to very close zoom...');
       // Zoom in very close to user's exact location
       mapRef.current.animateToRegion(newLocation, 400);
 
       // Mark as zoomed in to enlarge button
       setTimeout(() => {
+        logger.log('✅ Setting isZoomedIn to true');
         setIsZoomedIn(true);
       }, 400);
     } else {
+      logger.log('📸 Already zoomed in, navigating to camera...');
       // Already zoomed in, go to camera
       router.push('/blip/record');
     }
@@ -881,15 +1229,25 @@ export default function MapScreen() {
 
   if (errorMsg) {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, styles.centerContent]}>
         <Text style={styles.errorText}>{errorMsg}</Text>
+      </View>
+    );
+  }
+
+  if (!user) {
+    return (
+      <View style={[styles.container, styles.centerContent]}>
+        <ActivityIndicator size="large" color="#FF6B9D" />
+        <Text style={styles.loadingText}>Authenticating...</Text>
       </View>
     );
   }
 
   if (!location) {
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, styles.centerContent]}>
+        <ActivityIndicator size="large" color="#FF6B9D" />
         <Text style={styles.loadingText}>Loading map...</Text>
       </View>
     );
@@ -904,7 +1262,19 @@ export default function MapScreen() {
         initialRegion={location}
         showsUserLocation={true}
         showsMyLocationButton={false}
-        onRegionChangeComplete={(region) => setMapRegion(region)}
+        onRegionChangeComplete={(region) => {
+          setMapRegion(region);
+
+          // Debounce blip fetching to avoid excessive API calls when user is panning/zooming
+          if (mapRegionDebounceRef.current) {
+            clearTimeout(mapRegionDebounceRef.current);
+          }
+
+          mapRegionDebounceRef.current = setTimeout(() => {
+            logger.log('🗺️ [MapView] Map region changed, fetching blips at:', region.latitude, region.longitude);
+            fetchNearbyBlips(region.latitude, region.longitude);
+          }, 1000); // 1 second debounce
+        }}
         onPress={() => {
           Keyboard.dismiss();
           setShowSearchResults(false);
@@ -913,7 +1283,7 @@ export default function MapScreen() {
         {/* Cluster markers */}
         {clusteredMarkers.clusters.map((cluster, index) => (
           <Marker
-            key={`cluster-${index}`}
+            key={`cluster-${cluster.blips.map(b => b.id).sort().join('-')}`}
             coordinate={{
               latitude: cluster.lat,
               longitude: cluster.lng,
@@ -942,7 +1312,7 @@ export default function MapScreen() {
               setSelectedCluster(cluster.blips);
             }}
           >
-            <ClusterMarker count={cluster.count} />
+            <ClusterMarker count={cluster.count} blips={cluster.blips} />
           </Marker>
         ))}
 
@@ -958,7 +1328,13 @@ export default function MapScreen() {
             accessibilityLabel={`Blip marker${blip.has_viewed ? ', already viewed' : ''}${blip.is_scheduled ? ', scheduled' : ''}`}
             accessibilityHint="Tap to view this blip"
           >
-            <BlipMarker blipId={blip.id} userId={blip.user_id} hasViewed={blip.has_viewed} isScheduled={blip.is_scheduled} />
+            <BlipMarker
+              blipId={blip.id}
+              userId={blip.user_id}
+              hasViewed={blip.has_viewed}
+              isScheduled={blip.is_scheduled}
+              borderColor={getMarkerBorderColor(blip, activeFilter, user?.id, friendIds, followingIds)}
+            />
           </Marker>
         ))}
       </MapView>
@@ -1005,7 +1381,7 @@ export default function MapScreen() {
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.iconButton}
-          onPress={() => router.push('/(tabs)/notifications')}
+          onPress={() => router.push('/tabs/notifications')}
         >
           <View style={styles.iconCircle}>
             <Ionicons name="notifications-outline" size={20} color="#333" />
@@ -1018,30 +1394,7 @@ export default function MapScreen() {
             )}
           </View>
         </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.iconButton}
-          onPress={async () => {
-            Alert.alert(
-              'Log Out',
-              'Are you sure you want to log out?',
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Log Out',
-                  style: 'destructive',
-                  onPress: async () => {
-                    await supabase.auth.signOut();
-                    router.replace('/welcome');
-                  }
-                }
-              ]
-            );
-          }}
-        >
-          <View style={styles.iconCircle}>
-            <Ionicons name="log-out-outline" size={20} color="#333" />
-          </View>
-        </TouchableOpacity>
+        {/* Logout moved to profile page 3-dot menu */}
       </View>
 
       {/* Search Results Dropdown */}
@@ -1076,7 +1429,10 @@ export default function MapScreen() {
           {(['Public', 'Followers', 'Friends', 'My Blips', 'Filter'] as FilterTab[]).map((tab) => (
             <TouchableOpacity
               key={tab}
-              style={[styles.filterTab, activeFilter === tab && styles.activeFilterTab]}
+              style={[
+                styles.filterTab,
+                activeFilter === tab && { backgroundColor: getFilterColor(tab) }
+              ]}
               onPress={async () => {
                 // Selection haptic feedback for filter tab change
                 await Haptics.selectionAsync();
@@ -1087,11 +1443,7 @@ export default function MapScreen() {
                   setFilterUsername('');
                 }
                 setActiveFilter(tab);
-
-                // Refetch blips with the new filter
-                if (location) {
-                  await fetchNearbyBlips(location.latitude, location.longitude);
-                }
+                // Note: useFocusEffect will automatically refetch when activeFilter changes
               }}
               accessibilityLabel={`Filter by ${tab === 'Filter' && filterUsername ? filterUsername : tab}`}
               accessibilityRole="tab"
@@ -1125,12 +1477,31 @@ export default function MapScreen() {
           />
         </Svg>
         <View style={styles.bottomNav}>
-          <TouchableOpacity style={styles.navItem} onPress={handleHomePress}>
+          <TouchableOpacity
+            style={styles.navItem}
+            onPress={async () => {
+              try {
+                await Haptics.selectionAsync();
+              } catch (error) {
+                // Haptics may not be available
+              }
+              handleHomePress();
+            }}
+          >
             <MaterialCommunityIcons name="home-search" size={24} color="#fff" />
             <Text style={styles.navText}>Home</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.navItem}>
+          <TouchableOpacity
+            style={styles.navItem}
+            onPress={async () => {
+              try {
+                await Haptics.selectionAsync();
+              } catch (error) {
+                // Haptics may not be available
+              }
+            }}
+          >
             <MaterialCommunityIcons name="compass-outline" size={24} color="#fff" />
             <Text style={styles.navText}>Explore</Text>
           </TouchableOpacity>
@@ -1139,7 +1510,14 @@ export default function MapScreen() {
 
           <TouchableOpacity
             style={styles.navItem}
-            onPress={() => router.push('/people')}
+            onPress={async () => {
+              try {
+                await Haptics.selectionAsync();
+              } catch (error) {
+                // Haptics may not be available
+              }
+              router.push('/people');
+            }}
           >
             <MaterialCommunityIcons name="account-group-outline" size={24} color="#fff" />
             <Text style={styles.navText}>People</Text>
@@ -1147,7 +1525,12 @@ export default function MapScreen() {
 
           <TouchableOpacity
             style={styles.navItem}
-            onPress={() => {
+            onPress={async () => {
+              try {
+                await Haptics.selectionAsync();
+              } catch (error) {
+                // Haptics may not be available
+              }
               if (user) {
                 router.push({
                   pathname: '/profile/[userId]',
@@ -1176,27 +1559,27 @@ export default function MapScreen() {
         </View>
       </View>
 
-      {/* Loading Overlay - Shows when blips are loading */}
-      {isLoadingBlips && (
+      {/* Loading Overlay - Disabled to prevent blocking UI while driving */}
+      {/* {isLoadingBlips && (
         <View style={styles.loadingOverlay}>
           <ActivityIndicator size="large" color="#FF6B9D" />
           <Text style={styles.loadingOverlayText}>Loading blips...</Text>
         </View>
-      )}
+      )} */}
 
       {/* Error State - Shows when blips failed to load but retryable */}
       {blipsError && !isLoadingBlips && blips.length === 0 && (
         <View style={styles.errorOverlay}>
-          <Text style={styles.errorIcon}>⚠️</Text>
-          <Text style={styles.errorOverlayText}>{blipsError}</Text>
-          <TouchableOpacity
-            style={styles.retryButton}
-            onPress={() => location && fetchNearbyBlips(location.latitude, location.longitude)}
-          >
-            <Text style={styles.retryButtonText}>Retry</Text>
-          </TouchableOpacity>
+          <EmptyState
+            icon="⚠️"
+            title="Failed to Load Blips"
+            description={blipsError}
+            actionLabel="Retry"
+            onActionPress={() => location && fetchNearbyBlips(location.latitude, location.longitude)}
+          />
         </View>
       )}
+
 
       {/* Floating Drop Button */}
       <TouchableOpacity
@@ -1244,8 +1627,48 @@ export default function MapScreen() {
                 <Text style={styles.modalClose}>✕</Text>
               </TouchableOpacity>
             </View>
+
+            {/* Sort Filter */}
+            <View style={styles.modalFilterContainer}>
+              <Text style={styles.modalFilterLabel}>Sort by:</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.modalFilterScroll}>
+                {(['likes', 'newest', 'oldest', 'views'] as const).map((sort) => (
+                  <TouchableOpacity
+                    key={sort}
+                    style={[
+                      styles.modalFilterButton,
+                      clusterSortBy === sort && styles.modalFilterButtonActive
+                    ]}
+                    onPress={() => setClusterSortBy(sort)}
+                  >
+                    <Text style={[
+                      styles.modalFilterButtonText,
+                      clusterSortBy === sort && styles.modalFilterButtonTextActive
+                    ]}>
+                      {sort === 'likes' ? 'Most Liked' : sort === 'newest' ? 'Newest' : sort === 'oldest' ? 'Oldest' : 'Most Viewed'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+
             <FlatList
-              data={selectedCluster}
+              data={(() => {
+                if (!selectedCluster) return [];
+                const sorted = [...selectedCluster];
+                if (clusterSortBy === 'newest') {
+                  return sorted.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+                } else if (clusterSortBy === 'oldest') {
+                  return sorted.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+                } else if (clusterSortBy === 'views') {
+                  return sorted.sort((a, b) => b.views_count - a.views_count);
+                } else {
+                  // Most liked - sort by like counts
+                  return sorted.sort((a, b) =>
+                    (clusterLikeCounts[b.id] || 0) - (clusterLikeCounts[a.id] || 0)
+                  );
+                }
+              })()}
               keyExtractor={(item) => item.id}
               removeClippedSubviews={true}
               maxToRenderPerBatch={8}
@@ -1258,6 +1681,7 @@ export default function MapScreen() {
                     setSelectedCluster(null);
                     handleBlipPress(item);
                   }}
+                  likeCount={clusterLikeCounts[item.id] || 0}
                 />
               )}
             />
@@ -1297,6 +1721,17 @@ export default function MapScreen() {
           </Text>
         </View>
       )}
+
+      {/* Real-time notification banner */}
+      {notification && (
+        <NotificationBanner
+          message={notification.message}
+          type={notification.type}
+          blipId={notification.blipId}
+          userId={notification.userId}
+          onDismiss={clearNotification}
+        />
+      )}
     </View>
   );
 }
@@ -1305,6 +1740,10 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F5F5F5',
+  },
+  centerContent: {
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   map: {
     width: '100%',
@@ -1431,7 +1870,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#F5F5F5',
   },
   activeFilterTab: {
-    backgroundColor: '#5B7FFF',
+    backgroundColor: '#5B7FFF', // Default, will be overridden dynamically
   },
   filterTabText: {
     fontSize: 14,
@@ -1448,39 +1887,193 @@ const styles = StyleSheet.create({
   },
   clusterPinContainer: {
     alignItems: 'center',
+    position: 'relative',
+  },
+  clusterStackCircle3: {
+    position: 'absolute',
+    backgroundColor: '#4A6FE8',
+    borderWidth: 3,
+    borderColor: '#fff',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 6,
+  },
+  clusterStackCircle2: {
+    position: 'absolute',
+    backgroundColor: '#5B7FFF',
+    borderWidth: 3,
+    borderColor: '#fff',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 5,
+    elevation: 8,
   },
   clusterCircle: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#FF6B9D',
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 3,
     borderColor: '#fff',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 5,
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.5,
+    shadowRadius: 8,
+    elevation: 10,
+    overflow: 'hidden',
+  },
+  clusterGradientBottom: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#5B7FFF', // Blue base
+  },
+  clusterGradientTop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: '#7B68EE', // Purple tint
+    opacity: 0.6,
+  },
+  clusterShine: {
+    position: 'absolute',
+    top: 5,
+    left: 5,
+    right: 5,
+    height: '35%',
+    backgroundColor: 'rgba(255, 255, 255, 0.35)',
+    borderTopLeftRadius: 50,
+    borderTopRightRadius: 50,
   },
   clusterPinPoint: {
     width: 0,
     height: 0,
     backgroundColor: 'transparent',
     borderStyle: 'solid',
-    borderLeftWidth: 10,
-    borderRightWidth: 10,
-    borderTopWidth: 15,
+    borderLeftWidth: 13,
+    borderRightWidth: 13,
+    borderTopWidth: 20,
     borderLeftColor: 'transparent',
     borderRightColor: 'transparent',
-    borderTopColor: '#FF6B9D',
+    borderTopColor: '#5B7FFF',
     marginTop: -3,
   },
   clusterText: {
     color: '#fff',
-    fontSize: 18,
+    fontWeight: '900',
+    zIndex: 10,
+    textShadowColor: 'rgba(0, 0, 0, 0.3)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 2,
+  },
+  // Glass Bubble Cluster Markers
+  glassClusterContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  glassBubble: {
+    backgroundColor: 'rgba(150, 190, 255, 0.35)', // Light blue with transparency
+    borderWidth: 2,
+    borderColor: 'rgba(255, 255, 255, 0.6)',
+    shadowColor: '#5B7FFF',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 8,
+    elevation: 8,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  glassBubbleInner: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.25)', // White glass tint
+  },
+  glassBubbleShine: {
+    position: 'absolute',
+    top: 4,
+    left: 4,
+    right: 4,
+    height: '40%',
+    backgroundColor: 'rgba(255, 255, 255, 0.5)', // Glossy shine effect
+    borderTopLeftRadius: 100,
+    borderTopRightRadius: 100,
+  },
+  avatarsContainer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  miniAvatar: {
+    backgroundColor: '#fff',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.8)',
+    overflow: 'hidden',
+  },
+  miniAvatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  miniAvatarPlaceholder: {
+    backgroundColor: '#FF6B9D',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  miniAvatarText: {
+    color: '#fff',
     fontWeight: 'bold',
+  },
+  avatarBlurOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.25)', // Semi-transparent white for blur effect
+  },
+  countBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    backgroundColor: '#FF6B9D',
+    borderRadius: 12,
+    minWidth: 24,
+    height: 24,
+    paddingHorizontal: 6,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#fff',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 3,
+    elevation: 5,
+  },
+  countBadgeText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '900',
+  },
+  glassPinPoint: {
+    width: 0,
+    height: 0,
+    backgroundColor: 'transparent',
+    borderStyle: 'solid',
+    borderLeftWidth: 10,
+    borderRightWidth: 10,
+    borderTopWidth: 16,
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+    borderTopColor: 'rgba(150, 190, 255, 0.8)',
+    marginTop: -2,
   },
   // Avatar Markers
   avatarMarker: {
@@ -1688,8 +2281,10 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
   },
   loadingText: {
-    color: '#fff',
+    color: '#333',
     fontSize: 18,
+    marginTop: 20,
+    textAlign: 'center',
   },
   errorText: {
     color: '#333',
@@ -1718,42 +2313,31 @@ const styles = StyleSheet.create({
   },
   errorOverlay: {
     position: 'absolute',
-    top: '50%',
+    top: '30%',
     left: 20,
     right: 20,
-    transform: [{ translateY: -80 }],
     backgroundColor: 'rgba(255, 255, 255, 0.95)',
     borderRadius: 16,
-    padding: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
+    padding: 20,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 10,
   },
-  errorIcon: {
-    fontSize: 48,
-  },
-  errorOverlayText: {
-    color: '#333',
-    fontSize: 16,
-    textAlign: 'center',
-    fontWeight: '500',
-  },
-  retryButton: {
-    backgroundColor: '#FF6B9D',
-    paddingHorizontal: 32,
-    paddingVertical: 12,
-    borderRadius: 25,
-    marginTop: 8,
-  },
-  retryButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
+  emptyOverlay: {
+    position: 'absolute',
+    top: '25%',
+    left: 20,
+    right: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    borderRadius: 16,
+    padding: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 8,
   },
   // Cluster Modal
   modalOverlay: {
@@ -1876,5 +2460,42 @@ const styles = StyleSheet.create({
   clusterBlipViews: {
     fontSize: 13,
     color: '#666',
+  },
+  clusterBlipLikes: {
+    fontSize: 13,
+    color: '#666',
+  },
+  modalFilterContainer: {
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F0F0F0',
+  },
+  modalFilterLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#666',
+    marginBottom: 8,
+  },
+  modalFilterScroll: {
+    flexDirection: 'row',
+  },
+  modalFilterButton: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    backgroundColor: '#F5F5F5',
+    marginRight: 8,
+  },
+  modalFilterButtonActive: {
+    backgroundColor: '#5B7FFF',
+  },
+  modalFilterButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#666',
+  },
+  modalFilterButtonTextActive: {
+    color: '#fff',
   },
 });

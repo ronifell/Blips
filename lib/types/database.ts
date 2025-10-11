@@ -69,4 +69,6 @@ export interface UpdateBlipInput {
   title?: string;
   description?: string;
   is_public?: boolean;
+  friends_only?: boolean;
+  scheduled_at?: string;
 }

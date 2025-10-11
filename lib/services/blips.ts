@@ -1,6 +1,9 @@
 import { supabase } from '../supabase';
 import { Blip, BlipWithDistance, CreateBlipInput, UpdateBlipInput } from '../types/database';
 import { sendBlipLikeNotification } from './notifications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
+import { logger } from '../utils/logger';
 
 /**
  * Retry a function with exponential backoff
@@ -25,7 +28,7 @@ async function retryWithBackoff<T>(
 
       if (i < maxRetries - 1) {
         const delay = initialDelay * Math.pow(2, i);
-        console.log(`⚠️ Retry attempt ${i + 1}/${maxRetries} after ${delay}ms`);
+        logger.log(`⚠️ Retry attempt ${i + 1}/${maxRetries} after ${delay}ms`);
         await new Promise(resolve => setTimeout(resolve, delay));
       }
     }
@@ -67,19 +70,59 @@ export async function createBlip(input: CreateBlipInput): Promise<Blip | null> {
       .single();
 
     if (error) {
-      console.error('Error creating blip:', error);
+      logger.error('Error creating blip:', error);
       throw error;
     }
 
     return data;
   } catch (error) {
-    console.error('Error in createBlip:', error);
+    logger.error('Error in createBlip:', error);
     throw error;
   }
 }
 
 /**
+ * Calculate distance between two coordinates using Haversine formula
+ */
+function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371e3; // Earth's radius in meters
+  const φ1 = (lat1 * Math.PI) / 180;
+  const φ2 = (lat2 * Math.PI) / 180;
+  const Δφ = ((lat2 - lat1) * Math.PI) / 180;
+  const Δλ = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a =
+    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+  return R * c; // Distance in meters
+}
+
+/**
+ * Get access token from AsyncStorage
+ */
+async function getAccessToken(): Promise<string> {
+  try {
+    const supabaseUrl = Constants.expoConfig?.extra?.supabaseUrl || process.env.EXPO_PUBLIC_SUPABASE_URL || '';
+    const projectRef = supabaseUrl.match(/https:\/\/([^.]+)\.supabase\.co/)?.[1];
+    if (!projectRef) return '';
+
+    const storageKey = `sb-${projectRef}-auth-token`;
+    const sessionData = await AsyncStorage.getItem(storageKey);
+    if (!sessionData) return '';
+
+    const session = JSON.parse(sessionData);
+    return session?.access_token || '';
+  } catch (error) {
+    logger.error('Error getting access token:', error);
+    return '';
+  }
+}
+
+/**
  * Get nearby blips within a radius (default 10000 meters / ~6 miles to show all nearby blips)
+ * WORKAROUND: Uses direct HTTP fetch to PostgREST API instead of Supabase client RPC
  */
 export async function getNearbyBlips(
   latitude: number,
@@ -87,56 +130,98 @@ export async function getNearbyBlips(
   radiusMeters: number = 10000
 ): Promise<BlipWithDistance[]> {
   try {
-    console.log('Fetching nearby blips:', { latitude, longitude, radiusMeters });
+    logger.log('🔍 [getNearbyBlips] Fetching nearby blips:', { latitude, longitude, radiusMeters });
 
-    const { data, error } = await retryWithBackoff(async () => {
-      const result = await supabase.rpc('get_nearby_blips', {
-        user_lat: latitude,
-        user_lng: longitude,
-        radius_meters: radiusMeters,
-      });
+    // Get auth token and API key
+    const userToken = await getAccessToken();
+    const anonKey = Constants.expoConfig?.extra?.supabaseAnonKey || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
+    const supabaseUrl = Constants.expoConfig?.extra?.supabaseUrl || process.env.EXPO_PUBLIC_SUPABASE_URL || '';
 
-      if (result.error) {
-        throw result.error;
-      }
+    logger.log('[getNearbyBlips] Using auth token:', userToken ? `${userToken.substring(0, 20)}...` : 'NONE');
 
-      return result;
+    // Fetch all public blips using direct HTTP fetch
+    const url = `${supabaseUrl}/rest/v1/blips?select=*&is_public=eq.true&scheduled_at=is.null&limit=100`;
+
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'apikey': anonKey,
+        'Authorization': `Bearer ${userToken || anonKey}`,
+        'Content-Type': 'application/json',
+      },
     });
 
-    if (error) {
-      console.error('Error fetching nearby blips:', error);
-      throw error;
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
 
-    console.log('RPC returned blips:', data?.length || 0);
-    const blips = data || [];
+    const allBlips: Blip[] = await response.json();
+    logger.log('✅ [getNearbyBlips] Query returned blips:', allBlips.length);
+
+    // Calculate distances and filter by radius
+    const blipsWithDistance = allBlips.map(blip => {
+      const distance_meters = calculateDistance(latitude, longitude, blip.latitude, blip.longitude);
+      return {
+        ...blip,
+        distance_meters,
+      };
+    });
+
+    logger.log('📏 [getNearbyBlips] Distances calculated. Radius filter:', radiusMeters);
+    if (blipsWithDistance.length > 0) {
+      logger.log('📏 [getNearbyBlips] Sample distances:',
+        blipsWithDistance.slice(0, 3).map(b => `${Math.round(b.distance_meters)}m`)
+      );
+    }
+
+    const nearbyBlips = blipsWithDistance.filter(blip => blip.distance_meters <= radiusMeters);
+    logger.log('✅ [getNearbyBlips] After distance filter:', nearbyBlips.length, 'blips');
 
     // Get current user
     const { data: { user } } = await supabase.auth.getUser();
 
-    if (user && blips.length > 0) {
+    if (user && nearbyBlips.length > 0) {
       // Get all blip IDs
-      const blipIds = blips.map(b => b.id);
+      const blipIds = nearbyBlips.map(b => b.id);
 
-      // Check which blips the user has viewed
+      // Check which blips the user has viewed using HTTP fetch workaround
       try {
-        const { data: viewedBlips } = await supabase
-          .from('blip_views')
-          .select('blip_id')
-          .eq('viewer_id', user.id)
-          .in('blip_id', blipIds);
+        // Build query for blip_views with user ID and blip IDs filter
+        const blipIdsFilter = blipIds.map(id => `blip_id.eq.${id}`).join(',');
+        const viewsUrl = `${supabaseUrl}/rest/v1/blip_views?select=blip_id&viewer_id=eq.${user.id}&or=(${blipIdsFilter})`;
 
-        const viewedBlipIds = new Set(viewedBlips?.map(v => v.blip_id) || []);
+        logger.log('[getNearbyBlips] Fetching viewed blips via HTTP...');
+        const viewsResponse = await fetch(viewsUrl, {
+          method: 'GET',
+          headers: {
+            'apikey': anonKey,
+            'Authorization': `Bearer ${userToken || anonKey}`,
+            'Content-Type': 'application/json',
+          },
+        });
 
-        // Add has_viewed flag to each blip
-        return blips.map(blip => ({
-          ...blip,
-          has_viewed: viewedBlipIds.has(blip.id),
-        }));
+        if (viewsResponse.ok) {
+          const viewedBlips = await viewsResponse.json();
+          const viewedBlipIds = new Set(viewedBlips?.map((v: any) => v.blip_id) || []);
+          logger.log('[getNearbyBlips] User has viewed', viewedBlipIds.size, 'blips');
+
+          // Add has_viewed flag to each blip
+          return nearbyBlips.map(blip => ({
+            ...blip,
+            has_viewed: viewedBlipIds.has(blip.id),
+          }));
+        } else {
+          logger.warn('[getNearbyBlips] Failed to fetch viewed blips:', viewsResponse.status);
+          // Return blips without has_viewed flag on error
+          return nearbyBlips.map(blip => ({
+            ...blip,
+            has_viewed: false,
+          }));
+        }
       } catch (viewError) {
-        console.error('Error checking viewed blips:', viewError);
+        logger.error('Error checking viewed blips:', viewError);
         // Return blips without has_viewed flag on view error
-        return blips.map(blip => ({
+        return nearbyBlips.map(blip => ({
           ...blip,
           has_viewed: false,
         }));
@@ -144,14 +229,13 @@ export async function getNearbyBlips(
     }
 
     // Return blips with has_viewed flag set to false
-    return blips.map(blip => ({
+    return nearbyBlips.map(blip => ({
       ...blip,
       has_viewed: false,
     }));
   } catch (error) {
-    console.error('❌ CRITICAL Error in getNearbyBlips:', error);
+    logger.error('❌ CRITICAL Error in getNearbyBlips:', error);
     // Return empty array but log the error so calling code knows something failed
-    // Calling code should check console logs for empty results
     return [];
   }
 }
@@ -168,13 +252,13 @@ export async function getBlipById(blipId: string): Promise<Blip | null> {
       .single();
 
     if (error) {
-      console.error('Error fetching blip:', error);
+      logger.error('Error fetching blip:', error);
       return null;
     }
 
     return data;
   } catch (error) {
-    console.error('Error in getBlipById:', error);
+    logger.error('Error in getBlipById:', error);
     return null;
   }
 }
@@ -198,13 +282,13 @@ export async function updateBlip(
       .single();
 
     if (error) {
-      console.error('Error updating blip:', error);
+      logger.error('Error updating blip:', error);
       throw error;
     }
 
     return data;
   } catch (error) {
-    console.error('Error in updateBlip:', error);
+    logger.error('Error in updateBlip:', error);
     throw error;
   }
 }
@@ -220,13 +304,13 @@ export async function deleteBlip(blipId: string): Promise<boolean> {
       .eq('id', blipId);
 
     if (error) {
-      console.error('Error deleting blip:', error);
+      logger.error('Error deleting blip:', error);
       return false;
     }
 
     return true;
   } catch (error) {
-    console.error('Error in deleteBlip:', error);
+    logger.error('Error in deleteBlip:', error);
     return false;
   }
 }
@@ -252,10 +336,10 @@ export async function incrementBlipViews(blipId: string): Promise<void> {
     if (insertError) {
       // Error code 23505 is unique constraint violation
       if (insertError.code === '23505') {
-        console.log('User already viewed this blip');
+        logger.log('User already viewed this blip');
         return;
       }
-      console.error('Error inserting view:', insertError);
+      logger.error('Error inserting view:', insertError);
       return;
     }
 
@@ -267,10 +351,10 @@ export async function incrementBlipViews(blipId: string): Promise<void> {
     });
 
     if (rpcError) {
-      console.error('Error calling increment RPC:', rpcError);
+      logger.error('Error calling increment RPC:', rpcError);
     }
   } catch (error) {
-    console.error('Error incrementing blip views:', error);
+    logger.error('Error incrementing blip views:', error);
   }
 }
 
@@ -293,13 +377,13 @@ export async function getUserBlips(userId?: string): Promise<Blip[]> {
       .order('created_at', { ascending: false });
 
     if (error) {
-      console.error('Error fetching user blips:', error);
+      logger.error('Error fetching user blips:', error);
       return [];
     }
 
     return data || [];
   } catch (error) {
-    console.error('Error in getUserBlips:', error);
+    logger.error('Error in getUserBlips:', error);
     return [];
   }
 }
@@ -332,7 +416,7 @@ export async function toggleLike(blipId: string): Promise<boolean> {
         .eq('user_id', user.id);
 
       if (deleteError) {
-        console.error('Error deleting like:', deleteError);
+        logger.error('Error deleting like:', deleteError);
         throw deleteError;
       }
 
@@ -349,7 +433,7 @@ export async function toggleLike(blipId: string): Promise<boolean> {
         ]);
 
       if (insertError) {
-        console.error('Error inserting like:', insertError);
+        logger.error('Error inserting like:', insertError);
         throw insertError;
       }
 
@@ -378,14 +462,14 @@ export async function toggleLike(blipId: string): Promise<boolean> {
           );
         }
       } catch (notifError) {
-        console.error('Error sending notification:', notifError);
+        logger.error('Error sending notification:', notifError);
         // Don't fail the like if notification fails
       }
 
       return true;
     }
   } catch (error) {
-    console.error('Error toggling like:', error);
+    logger.error('Error toggling like:', error);
     throw error;
   }
 }
@@ -404,7 +488,7 @@ export async function getBlipLikes(blipId: string): Promise<{ count: number; isL
       .eq('blip_id', blipId);
 
     if (countError) {
-      console.error('Error fetching like count:', countError);
+      logger.error('Error fetching like count:', countError);
     }
 
     // Check if current user liked this blip
@@ -422,7 +506,38 @@ export async function getBlipLikes(blipId: string): Promise<{ count: number; isL
 
     return { count: count || 0, isLiked };
   } catch (error) {
-    console.error('Error in getBlipLikes:', error);
+    logger.error('Error in getBlipLikes:', error);
     return { count: 0, isLiked: false };
+  }
+}
+
+/**
+ * Get user's scheduled blips
+ */
+export async function getScheduledBlips(): Promise<Blip[]> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      return [];
+    }
+
+    const { data, error } = await supabase
+      .from('blips')
+      .select('*')
+      .eq('user_id', user.id)
+      .eq('is_scheduled', true)
+      .not('scheduled_at', 'is', null)
+      .order('scheduled_at', { ascending: true });
+
+    if (error) {
+      logger.error('Error fetching scheduled blips:', error);
+      throw error;
+    }
+
+    return data || [];
+  } catch (error) {
+    logger.error('Error in getScheduledBlips:', error);
+    throw error;
   }
 }

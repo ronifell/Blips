@@ -40,6 +40,12 @@ export const Avatar: React.FC<AvatarProps> = ({
     borderRadius: size / 2,
   };
 
+  const imageContainerStyle: ImageStyle = {
+    width: size,
+    height: size,
+    borderRadius: size / 2,
+  };
+
   const editButtonSize = size * 0.3;
   const editButtonStyle: ViewStyle = {
     width: editButtonSize,
@@ -57,7 +63,7 @@ export const Avatar: React.FC<AvatarProps> = ({
       {uri ? (
         <Image
           source={{ uri }}
-          style={[styles.image, containerStyle]}
+          style={[styles.image, imageContainerStyle]}
           resizeMode="cover"
           accessible={true}
           accessibilityLabel={name ? `${name}'s avatar` : 'User avatar'}

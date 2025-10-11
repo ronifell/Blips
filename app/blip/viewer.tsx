@@ -1,15 +1,20 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, StyleSheet, TouchableOpacity, Text, Image, Alert } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Text, Image, Alert, ActionSheetIOS, Platform, Modal, TextInput, ScrollView, ActivityIndicator } from 'react-native';
 import { Video, ResizeMode } from 'expo-av';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
-import { incrementBlipViews, toggleLike, getBlipLikes } from '../../lib/services/blips';
+import { incrementBlipViews, toggleLike, getBlipLikes, deleteBlip, updateBlip } from '../../lib/services/blips';
 import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../lib/contexts/AuthContext';
 import * as Location from 'expo-location';
+import * as Haptics from 'expo-haptics';
+import { Picker } from '@react-native-picker/picker';
+import { logger } from '@/lib/utils/logger';
 
 export default function BlipViewer() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const videoRef = useRef<Video>(null);
+  const { user, isAdmin } = useAuth();
 
   const blipId = params.blipId as string;
   const videoUrl = params.videoUrl as string;
@@ -26,16 +31,31 @@ export default function BlipViewer() {
   const [canView, setCanView] = useState(true);
   const [distanceInFeet, setDistanceInFeet] = useState<number>(0);
   const [hasViewedBlip, setHasViewedBlip] = useState(false);
+  const [hasShownTooFarAlert, setHasShownTooFarAlert] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [reportReason, setReportReason] = useState('Bullying or Harassment');
+  const [reportDetails, setReportDetails] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;
+    let isMounted = true;
 
     const checkDistanceAndLoad = async () => {
       try {
+        setIsLoading(true);
+        setLoadError(null);
+
+        // Check if this is the user's own blip
+        const isOwnBlip = user?.id === userId;
+
         // Get initial location
         const currentLocation = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.High,
+          accuracy: Location.Accuracy.Balanced, // Changed from High to Balanced for better battery life
         });
+
+        if (!isMounted) return; // Guard against updates after unmount
 
         // Calculate initial distance using Haversine formula
         const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number) => {
@@ -62,12 +82,22 @@ export default function BlipViewer() {
         const feet = Math.round(distanceMeters * 3.28084);
         setDistanceInFeet(feet);
 
-        // Check if user is within 100 feet to allow viewing
-        if (feet > 100) {
+        // Load user avatar (before distance check so it shows on "too far" screen)
+        if (userId) {
+          loadUserAvatar();
+        }
+
+        // Format distance for alert
+        const formattedDistance = feet >= 500
+          ? `${(feet / 5280).toFixed(1)} miles`
+          : `${feet}ft`;
+
+        // Only check distance if it's NOT the user's own blip AND user is NOT an admin
+        if (!isOwnBlip && !isAdmin && feet > 100) {
           setCanView(false);
           Alert.alert(
             'Too Far Away',
-            `You must be within 100ft of this blip to watch it. You are currently ${feet}ft away.`,
+            `You must be within 100ft of this blip to watch it. You are currently ${formattedDistance} away.`,
             [
               {
                 text: 'OK',
@@ -81,63 +111,77 @@ export default function BlipViewer() {
         // Increment view count when blip is viewed (only once)
         if (blipId && !hasViewedBlip) {
           incrementBlipViews(blipId);
-          loadLikeData();
+          await loadLikeData();
           setHasViewedBlip(true);
         }
 
-        // Load user avatar
-        if (userId) {
-          loadUserAvatar();
-        }
+        // Data loaded successfully
+        setIsLoading(false);
 
-        // Start watching location for continuous updates
-        locationSubscription = await Location.watchPositionAsync(
-          {
-            accuracy: Location.Accuracy.High,
-            timeInterval: 1000, // Update every second
-            distanceInterval: 5, // Or when user moves 5 meters
-          },
-          (newPosition) => {
-            const updatedDistanceMeters = calculateDistance(
-              newPosition.coords.latitude,
-              newPosition.coords.longitude,
-              blipLatitude,
-              blipLongitude
-            );
+        // Start watching location for continuous updates (only if not own blip AND not admin)
+        if (!isOwnBlip && !isAdmin) {
+          locationSubscription = await Location.watchPositionAsync(
+            {
+              accuracy: Location.Accuracy.Balanced, // Changed from High for battery efficiency
+              timeInterval: 5000, // Changed from 1000ms (1s) to 5000ms (5s) to reduce battery drain
+              distanceInterval: 10, // Changed from 5 to 10 meters
+            },
+            (newPosition) => {
+              if (!isMounted) return; // Guard against updates after unmount
 
-            const updatedFeet = Math.round(updatedDistanceMeters * 3.28084);
-            setDistanceInFeet(updatedFeet);
-
-            // Check if user moved too far away
-            if (updatedFeet > 100) {
-              setCanView(false);
-              Alert.alert(
-                'Too Far Away',
-                `You moved too far from this blip. You are currently ${updatedFeet}ft away.`,
-                [
-                  {
-                    text: 'OK',
-                    onPress: () => router.back()
-                  }
-                ]
+              const updatedDistanceMeters = calculateDistance(
+                newPosition.coords.latitude,
+                newPosition.coords.longitude,
+                blipLatitude,
+                blipLongitude
               );
+
+              const updatedFeet = Math.round(updatedDistanceMeters * 3.28084);
+              setDistanceInFeet(updatedFeet);
+
+              // Check if user moved too far away - only show alert once
+              if (updatedFeet > 100 && !hasShownTooFarAlert) {
+                setCanView(false);
+                setHasShownTooFarAlert(true);
+
+                // Format distance for alert
+                const formattedDistance = updatedFeet >= 500
+                  ? `${(updatedFeet / 5280).toFixed(1)} miles`
+                  : `${updatedFeet}ft`;
+
+                Alert.alert(
+                  'Too Far Away',
+                  `You moved too far from this blip. You are currently ${formattedDistance} away.`,
+                  [
+                    {
+                      text: 'OK',
+                      onPress: () => router.back()
+                    }
+                  ]
+                );
+              }
             }
-          }
-        );
+          );
+        }
       } catch (error) {
-        console.error('Error checking distance:', error);
+        logger.error('Error checking distance:', error);
+        setLoadError('Failed to load blip data. Please try again.');
+        setIsLoading(false);
       }
     };
 
     checkDistanceAndLoad();
 
-    // Cleanup: pause video and stop location tracking
+    // Cleanup: unload video and stop location tracking
     return () => {
+      isMounted = false; // Prevent any pending state updates
+
       if (videoRef.current) {
-        videoRef.current.pauseAsync().catch(() => {
+        videoRef.current.unloadAsync().catch(() => {
           // Ignore errors if video isn't ready
         });
       }
+
       if (locationSubscription) {
         locationSubscription.remove();
       }
@@ -177,6 +221,13 @@ export default function BlipViewer() {
   };
 
   const handleLike = async () => {
+    // Medium haptic feedback for like toggle
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
     // Store previous state for rollback
     const previousIsLiked = isLiked;
     const previousLikeCount = likeCount;
@@ -197,7 +248,7 @@ export default function BlipViewer() {
         setLikeCount(prev => newIsLiked ? prev + 1 : prev - 1);
       }
     } catch (error) {
-      console.error('Error toggling like:', error);
+      logger.error('Error toggling like:', error);
 
       // Rollback on failure
       setIsLiked(previousIsLiked);
@@ -211,6 +262,223 @@ export default function BlipViewer() {
       );
     }
   };
+
+  const handleBlipMenu = () => {
+    const options = [
+      'Cancel',
+      'Make Public',
+      'Make Friends Only',
+      'Make Private',
+      'Delete Blip',
+    ];
+
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          options,
+          destructiveButtonIndex: 4,
+          cancelButtonIndex: 0,
+        },
+        async (buttonIndex) => {
+          switch (buttonIndex) {
+            case 1:
+              await handleUpdatePrivacy(true, false);
+              break;
+            case 2:
+              await handleUpdatePrivacy(false, true);
+              break;
+            case 3:
+              await handleUpdatePrivacy(false, false);
+              break;
+            case 4:
+              handleDeleteBlip();
+              break;
+          }
+        }
+      );
+    } else {
+      Alert.alert(
+        'Manage Blip',
+        'Choose an option',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Make Public', onPress: () => handleUpdatePrivacy(true, false) },
+          { text: 'Make Friends Only', onPress: () => handleUpdatePrivacy(false, true) },
+          { text: 'Make Private', onPress: () => handleUpdatePrivacy(false, false) },
+          { text: 'Delete Blip', style: 'destructive', onPress: handleDeleteBlip },
+        ]
+      );
+    }
+  };
+
+  const handleUpdatePrivacy = async (isPublic: boolean, friendsOnly: boolean) => {
+    // Light haptic feedback for privacy update
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    try {
+      await updateBlip(blipId, { is_public: isPublic, friends_only: friendsOnly });
+
+      // Success haptic feedback
+      try {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (error) {
+        // Haptics may not be available on all devices
+      }
+
+      Alert.alert('Success', 'Blip privacy updated');
+    } catch (error) {
+      Alert.alert('Error', 'Failed to update blip privacy');
+    }
+  };
+
+  const handleDeleteBlip = () => {
+    Alert.alert(
+      'Delete Blip',
+      'Are you sure you want to delete this blip? This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            // Warning haptic feedback for destructive delete action
+            try {
+              await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+            } catch (error) {
+              // Haptics may not be available on all devices
+            }
+
+            try {
+              await deleteBlip(blipId);
+
+              // Success haptic feedback after deletion
+              try {
+                await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              } catch (error) {
+                // Haptics may not be available on all devices
+              }
+
+              Alert.alert('Success', 'Blip deleted', [
+                { text: 'OK', onPress: () => router.back() }
+              ]);
+            } catch (error) {
+              Alert.alert('Error', 'Failed to delete blip');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleAdminDeleteBlip = () => {
+    Alert.alert(
+      'Admin: Delete Blip',
+      'Are you sure you want to delete this blip as an admin? This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            // Warning haptic feedback for admin destructive action
+            try {
+              await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+            } catch (error) {
+              // Haptics may not be available on all devices
+            }
+
+            try {
+              // Direct database delete for admins (bypasses ownership check)
+              const { error } = await supabase
+                .from('blips')
+                .delete()
+                .eq('id', blipId);
+
+              if (error) throw error;
+
+              // Success haptic feedback after deletion
+              try {
+                await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              } catch (error) {
+                // Haptics may not be available on all devices
+              }
+
+              Alert.alert('Success', 'Blip deleted by admin', [
+                { text: 'OK', onPress: () => router.back() }
+              ]);
+            } catch (error) {
+              logger.error('Error deleting blip as admin:', error);
+              Alert.alert('Error', 'Failed to delete blip');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSubmitReport = async () => {
+    if (!user) {
+      Alert.alert('Error', 'You must be logged in to report a blip');
+      return;
+    }
+
+    try {
+      const { error } = await supabase
+        .from('blip_reports')
+        .insert({
+          blip_id: blipId,
+          reported_by: user.id,
+          reason: reportReason,
+          details: reportDetails,
+          blip_owner_id: userId,
+        });
+
+      if (error) throw error;
+
+      setShowReportModal(false);
+      setReportDetails('');
+      setReportReason('Bullying or Harassment');
+      Alert.alert('Success', 'Report submitted. We will review it shortly.');
+    } catch (error) {
+      logger.error('Error submitting report:', error);
+      Alert.alert('Error', 'Failed to submit report. Please try again.');
+    }
+  };
+
+  // Show loading state
+  if (isLoading) {
+    return (
+      <View style={[styles.container, styles.centerContent]}>
+        <ActivityIndicator size="large" color="#FF6B9D" />
+        <Text style={styles.loadingText}>Loading blip...</Text>
+      </View>
+    );
+  }
+
+  // Show error state
+  if (loadError) {
+    return (
+      <View style={[styles.container, styles.centerContent]}>
+        <Text style={styles.errorIcon}>⚠️</Text>
+        <Text style={styles.errorText}>{loadError}</Text>
+        <TouchableOpacity
+          style={styles.retryButton}
+          onPress={() => {
+            setIsLoading(true);
+            setLoadError(null);
+            // Reload by navigating back and forth
+            router.back();
+          }}
+        >
+          <Text style={styles.retryButtonText}>Go Back</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -227,6 +495,36 @@ export default function BlipViewer() {
       )}
 
       <View style={styles.overlay}>
+        {/* Menu button for own blips */}
+        {user?.id === userId && (
+          <TouchableOpacity
+            style={styles.menuButton}
+            onPress={handleBlipMenu}
+          >
+            <Text style={styles.menuButtonText}>⋮</Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Report button - only show if not own blip */}
+        {user?.id !== userId && !isAdmin && (
+          <TouchableOpacity
+            style={styles.reportButton}
+            onPress={() => setShowReportModal(true)}
+          >
+            <Text style={styles.reportButtonText}>⚠️</Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Admin delete button - only show for admins viewing other people's blips */}
+        {isAdmin && user?.id !== userId && (
+          <TouchableOpacity
+            style={styles.adminDeleteButton}
+            onPress={handleAdminDeleteBlip}
+          >
+            <Text style={styles.adminDeleteButtonText}>🗑️</Text>
+          </TouchableOpacity>
+        )}
+
         <TouchableOpacity
           style={styles.closeButton}
           onPress={() => router.back()}
@@ -274,13 +572,73 @@ export default function BlipViewer() {
         {distanceInFeet > 0 && (
           <View style={styles.distanceIndicator}>
             <Text style={styles.distanceText}>
-              {distanceInFeet >= 5280
+              {distanceInFeet >= 500
                 ? `${(distanceInFeet / 5280).toFixed(1)}mi away`
                 : `${distanceInFeet}ft away`}
             </Text>
           </View>
         )}
       </View>
+
+      {/* Report Modal */}
+      <Modal
+        visible={showReportModal}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setShowReportModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Why are you reporting this blip?</Text>
+
+            {/* Reason Picker */}
+            <View style={styles.pickerContainer}>
+              <Picker
+                selectedValue={reportReason}
+                onValueChange={(value) => setReportReason(value)}
+                style={styles.picker}
+              >
+                <Picker.Item label="Bullying or Harassment" value="Bullying or Harassment" />
+                <Picker.Item label="Nudity or Graphic Content" value="Nudity or Graphic Content" />
+                <Picker.Item label="Privacy Concerns" value="Privacy Concerns" />
+                <Picker.Item label="Other" value="Other" />
+              </Picker>
+            </View>
+
+            {/* Details Text Input */}
+            <Text style={styles.detailsLabel}>Add any other details:</Text>
+            <TextInput
+              style={styles.detailsInput}
+              multiline
+              numberOfLines={4}
+              placeholder="Provide additional context..."
+              value={reportDetails}
+              onChangeText={setReportDetails}
+              placeholderTextColor="#999"
+            />
+
+            {/* Buttons */}
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.cancelButton]}
+                onPress={() => {
+                  setShowReportModal(false);
+                  setReportDetails('');
+                  setReportReason('Bullying or Harassment');
+                }}
+              >
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.submitButton]}
+                onPress={handleSubmitReport}
+              >
+                <Text style={styles.submitButtonText}>Submit</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -289,6 +647,38 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#000',
+  },
+  centerContent: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 16,
+    paddingHorizontal: 40,
+  },
+  loadingText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  errorIcon: {
+    fontSize: 64,
+  },
+  errorText: {
+    color: '#fff',
+    fontSize: 16,
+    textAlign: 'center',
+    lineHeight: 24,
+  },
+  retryButton: {
+    backgroundColor: '#FF6B9D',
+    paddingHorizontal: 32,
+    paddingVertical: 14,
+    borderRadius: 25,
+    marginTop: 8,
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
   },
   video: {
     flex: 1,
@@ -300,6 +690,22 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     pointerEvents: 'box-none',
+  },
+  menuButton: {
+    position: 'absolute',
+    top: 60,
+    left: 20,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  menuButtonText: {
+    color: '#fff',
+    fontSize: 24,
+    fontWeight: 'bold',
   },
   closeButton: {
     position: 'absolute',
@@ -316,6 +722,34 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 24,
     fontWeight: 'bold',
+  },
+  reportButton: {
+    position: 'absolute',
+    top: 60,
+    right: 70,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  reportButtonText: {
+    fontSize: 20,
+  },
+  adminDeleteButton: {
+    position: 'absolute',
+    top: 60,
+    right: 70,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(220, 38, 38, 0.9)', // Red background for admin delete
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  adminDeleteButtonText: {
+    fontSize: 20,
   },
   userInfo: {
     position: 'absolute',
@@ -392,5 +826,81 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 14,
     fontWeight: 'bold',
+  },
+  // Report Modal
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 24,
+    width: '100%',
+    maxWidth: 400,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#333',
+    marginBottom: 20,
+    textAlign: 'center',
+  },
+  pickerContainer: {
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    borderRadius: 8,
+    marginBottom: 16,
+    backgroundColor: '#F5F5F5',
+  },
+  picker: {
+    height: 50,
+  },
+  detailsLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#333',
+    marginBottom: 8,
+  },
+  detailsInput: {
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 14,
+    color: '#333',
+    backgroundColor: '#F5F5F5',
+    minHeight: 100,
+    textAlignVertical: 'top',
+    marginBottom: 20,
+  },
+  modalButtons: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  modalButton: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  cancelButton: {
+    backgroundColor: '#F0F0F0',
+  },
+  cancelButtonText: {
+    color: '#666',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  submitButton: {
+    backgroundColor: '#FF6B9D',
+  },
+  submitButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
   },
 });

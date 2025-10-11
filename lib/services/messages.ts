@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { logger } from '../utils/logger';
 
 export interface Message {
   id: string;
@@ -36,7 +37,7 @@ export async function getOrCreateConversation(userId1: string, userId2: string):
       });
 
     if (searchError) {
-      console.error('Error searching for conversation:', searchError);
+      logger.error('Error searching for conversation:', searchError);
     }
 
     if (existingConv && existingConv.length > 0) {
@@ -51,7 +52,7 @@ export async function getOrCreateConversation(userId1: string, userId2: string):
       .single();
 
     if (convError || !newConv) {
-      console.error('Error creating conversation:', convError);
+      logger.error('Error creating conversation:', convError);
       return null;
     }
 
@@ -64,13 +65,13 @@ export async function getOrCreateConversation(userId1: string, userId2: string):
       ]);
 
     if (participantsError) {
-      console.error('Error adding participants:', participantsError);
+      logger.error('Error adding participants:', participantsError);
       return null;
     }
 
     return newConv.id;
   } catch (error) {
-    console.error('Error in getOrCreateConversation:', error);
+    logger.error('Error in getOrCreateConversation:', error);
     return null;
   }
 }
@@ -91,13 +92,13 @@ export async function sendMessage(conversationId: string, senderId: string, cont
       .single();
 
     if (error) {
-      console.error('Error sending message:', error);
+      logger.error('Error sending message:', error);
       return null;
     }
 
     return data;
   } catch (error) {
-    console.error('Error in sendMessage:', error);
+    logger.error('Error in sendMessage:', error);
     return null;
   }
 }
@@ -115,13 +116,13 @@ export async function getMessages(conversationId: string, limit: number = 50): P
       .limit(limit);
 
     if (error) {
-      console.error('Error fetching messages:', error);
+      logger.error('Error fetching messages:', error);
       return [];
     }
 
     return data || [];
   } catch (error) {
-    console.error('Error in getMessages:', error);
+    logger.error('Error in getMessages:', error);
     return [];
   }
 }
@@ -139,7 +140,7 @@ export async function getUserConversations(userId: string): Promise<Conversation
       });
 
     if (error) {
-      console.error('Error fetching conversations:', error);
+      logger.error('Error fetching conversations:', error);
       return [];
     }
 
@@ -171,7 +172,7 @@ export async function getUserConversations(userId: string): Promise<Conversation
 
     return conversations;
   } catch (error) {
-    console.error('Error in getUserConversations:', error);
+    logger.error('Error in getUserConversations:', error);
     return [];
   }
 }
@@ -188,7 +189,7 @@ export async function markMessagesAsRead(conversationId: string, userId: string)
       .eq('is_read', false)
       .neq('sender_id', userId);
   } catch (error) {
-    console.error('Error marking messages as read:', error);
+    logger.error('Error marking messages as read:', error);
   }
 }
 
