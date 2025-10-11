@@ -88,7 +88,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
     borderBottomWidth: layout.borderWidth,
     borderBottomColor: colors.border,
-    zIndex: 10,
   },
   content: {
     height: layout.headerHeight,

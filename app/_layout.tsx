@@ -3,10 +3,20 @@ import { AuthProvider } from '../lib/contexts/AuthContext';
 import ErrorBoundary from '../components/ErrorBoundary';
 import BanNotificationModal from '../components/BanNotificationModal';
 import { useBanCheck } from '../lib/hooks/useBanCheck';
+import { useEffect } from 'react';
+import { logger } from '../lib/utils/logger';
 
 // Root navigation layout with ban check
 function RootLayoutNav() {
   const { banStatus } = useBanCheck();
+
+  useEffect(() => {
+    logger.log('🚨 BAN STATUS UPDATE:', {
+      isBanned: banStatus.isBanned,
+      userId: banStatus.userId,
+      username: banStatus.username,
+    });
+  }, [banStatus.isBanned, banStatus.userId, banStatus.username]);
 
   return (
     <>

@@ -70,7 +70,12 @@ export function useBanCheck() {
         data: { user },
       } = await supabase.auth.getUser();
 
-      if (!user) return;
+      if (!user) {
+        logger.warn('No user found for realtime subscription');
+        return;
+      }
+
+      logger.log('🔴 Setting up realtime ban detection for user:', user.id);
 
       // Subscribe to real-time changes on the user's ban status
       subscription = supabase
@@ -84,18 +89,18 @@ export function useBanCheck() {
             filter: `id=eq.${user.id}`,
           },
           (payload) => {
-            logger.log('Ban status changed:', payload);
+            logger.log('🔴 REALTIME: Ban status changed!', payload);
             const newData = payload.new as any;
 
             if (newData.is_banned) {
-              logger.log('User was just banned!');
+              logger.log('🚫 REALTIME: User was just banned!');
               setBanStatus({
                 isBanned: true,
                 userId: user.id,
                 username: newData.username,
               });
             } else {
-              logger.log('User was unbanned!');
+              logger.log('✅ REALTIME: User was unbanned!');
               setBanStatus({
                 isBanned: false,
                 userId: user.id,
@@ -104,7 +109,9 @@ export function useBanCheck() {
             }
           }
         )
-        .subscribe();
+        .subscribe((status) => {
+          logger.log('🔴 Realtime subscription status:', status);
+        });
     };
 
     // Initial check

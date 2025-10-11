@@ -1464,6 +1464,7 @@ export default function MapScreen() {
           height="138"
           width={Dimensions.get('window').width}
           style={styles.bottomNavSvg}
+          pointerEvents="none"
         >
           <Path
             d={`M 0 50
@@ -1699,7 +1700,6 @@ export default function MapScreen() {
           backgroundColor: 'rgba(0,0,0,0.9)',
           padding: 16,
           borderRadius: 12,
-          zIndex: 9999,
         }}>
           <TouchableOpacity
             onPress={() => setShowDebug(false)}
@@ -1832,7 +1832,6 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.1,
     shadowRadius: 8,
     elevation: 5,
-    zIndex: 1000,
   },
   searchResultsList: {
     maxHeight: 300,
@@ -1966,7 +1965,6 @@ const styles = StyleSheet.create({
   clusterText: {
     color: '#fff',
     fontWeight: '900',
-    zIndex: 10,
     textShadowColor: 'rgba(0, 0, 0, 0.3)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 2,

@@ -185,7 +185,6 @@ const styles = StyleSheet.create({
     top: 60,
     left: 16,
     right: 16,
-    zIndex: 9999,
   },
   banner: {
     backgroundColor: '#000',

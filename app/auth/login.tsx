@@ -511,8 +511,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: 'hidden',
     marginBottom: 12,
-    elevation: 5,
-    zIndex: 10,
   },
   gradientButton: {
     paddingVertical: 16,

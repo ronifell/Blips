@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -30,6 +30,70 @@ export default function BanNotificationModal({
   const [showAppealForm, setShowAppealForm] = useState(false);
   const [appealReason, setAppealReason] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [banReason, setBanReason] = useState<string | null>(null);
+  const [isLoadingReason, setIsLoadingReason] = useState(true);
+  const [hasExistingAppeal, setHasExistingAppeal] = useState(false);
+
+  useEffect(() => {
+    const fetchBanInfo = async () => {
+      if (!visible || !userId) return;
+
+      logger.log('📋 BanNotificationModal: Fetching ban info for user:', userId);
+      setIsLoadingReason(true);
+
+      try {
+        // Fetch ban reason
+        const { data: userData, error: userError } = await supabase
+          .from('users')
+          .select('ban_reason')
+          .eq('id', userId)
+          .single();
+
+        if (userError) {
+          logger.error('❌ Error fetching ban reason:', userError);
+        } else {
+          logger.log('✅ Ban reason fetched:', userData?.ban_reason);
+          setBanReason(userData?.ban_reason || null);
+        }
+      } catch (error) {
+        logger.error('❌ Exception fetching ban reason:', error);
+      } finally {
+        setIsLoadingReason(false);
+      }
+    };
+
+    const checkExistingAppeal = async () => {
+      if (!visible || !userId) return;
+
+      logger.log('🔍 Checking for existing appeal...');
+
+      try {
+        // Check if user has already submitted an appeal
+        const { data: existingAppeal, error: appealError } = await supabase
+          .from('profile_reports')
+          .select('id')
+          .eq('reported_user_id', userId)
+          .eq('report_type', 'appeal')
+          .maybeSingle();
+
+        if (appealError) {
+          logger.error('❌ Error checking for existing appeal:', appealError);
+          // Default to allowing appeal if there's an error checking
+          setHasExistingAppeal(false);
+        } else {
+          logger.log('✅ Appeal check result:', !!existingAppeal);
+          setHasExistingAppeal(!!existingAppeal);
+        }
+      } catch (error) {
+        logger.error('❌ Exception checking appeal:', error);
+        setHasExistingAppeal(false);
+      }
+    };
+
+    // Run both checks independently (non-blocking)
+    fetchBanInfo();
+    checkExistingAppeal();
+  }, [visible, userId]);
 
   const handleContactUs = async () => {
     const email = 'support@blipss.com';
@@ -64,22 +128,32 @@ export default function BanNotificationModal({
     setIsSubmitting(true);
 
     try {
+      // Generate a unique appeal code for tracking
+      const appealCode = Math.floor(10000 + Math.random() * 90000);
+
       // Submit appeal as a special report type
       const { error } = await supabase
         .from('profile_reports')
         .insert({
           reported_user_id: userId,
           reported_by: userId, // Self-report for appeal
-          reason: `APPEAL: ${appealReason}`,
+          reason: 'Other', // Use valid reason from CHECK constraint
+          details: `BAN APPEAL (Code: ${appealCode})\n\n${appealReason}`,
           status: 'pending',
           report_type: 'appeal',
         });
 
-      if (error) throw error;
+      if (error) {
+        logger.error('Database error submitting appeal:', error);
+        throw error;
+      }
+
+      // Mark that an appeal has been submitted
+      setHasExistingAppeal(true);
 
       Alert.alert(
         'Appeal Submitted',
-        'Your appeal has been submitted to our team. We will review it and get back to you via email within 24-48 hours.',
+        `Your appeal has been submitted successfully!\n\nBan Appeal Code: ${appealCode}\n\nWhen someone reviews or responds to this appeal, you'll receive an email at your registered email address.`,
         [
           {
             text: 'OK',
@@ -122,7 +196,7 @@ export default function BanNotificationModal({
         <View style={styles.container}>
           <ScrollView
             contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}
+            showsVerticalScrollIndicator={true}
           >
             <Text style={styles.icon}>🚫</Text>
             <Text style={styles.title}>Account Banned</Text>
@@ -130,13 +204,31 @@ export default function BanNotificationModal({
             {!showAppealForm ? (
               <>
                 <Text style={styles.message}>
-                  You have been banned from using Blips. If you have any questions or would like to
-                  file an appeal, please contact us.
+                  Your account has been banned from using Blipss.
+                </Text>
+
+                {!isLoadingReason && banReason && (
+                  <View style={styles.reasonContainer}>
+                    <Text style={styles.reasonLabel}>Reason:</Text>
+                    <Text style={styles.reasonText}>{banReason}</Text>
+                  </View>
+                )}
+
+                <Text style={[styles.message, { fontSize: 14, marginTop: 15 }]}>
+                  {hasExistingAppeal
+                    ? 'Your appeal has been submitted and is being reviewed. You will be contacted via email with updates.'
+                    : 'If you have any questions or would like to file an appeal, please use the options below.'}
                 </Text>
 
                 <View style={styles.buttonContainer}>
-                  <TouchableOpacity style={styles.primaryButton} onPress={handleFileAppeal}>
-                    <Text style={styles.primaryButtonText}>File an Appeal</Text>
+                  <TouchableOpacity
+                    style={[styles.primaryButton, hasExistingAppeal && styles.buttonDisabled]}
+                    onPress={handleFileAppeal}
+                    disabled={hasExistingAppeal}
+                  >
+                    <Text style={styles.primaryButtonText}>
+                      {hasExistingAppeal ? 'Appeal Submitted' : 'File an Appeal'}
+                    </Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity style={styles.secondaryButton} onPress={handleContactUs}>
@@ -149,7 +241,7 @@ export default function BanNotificationModal({
                 </View>
 
                 <Text style={styles.footer}>
-                  All appeals are reviewed within 24-48 hours. You will be notified via email.
+                  All appeals are reviewed by our team. You will be notified via email when your appeal is reviewed or if there are any updates.
                 </Text>
               </>
             ) : (
@@ -218,7 +310,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     width: '100%',
     maxWidth: 400,
-    maxHeight: '80%',
+    maxHeight: '90%',
   },
   scrollContent: {
     padding: 30,
@@ -241,6 +333,25 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 24,
     marginBottom: 30,
+  },
+  reasonContainer: {
+    backgroundColor: '#2C2C2E',
+    borderRadius: 12,
+    padding: 15,
+    marginBottom: 20,
+    borderLeftWidth: 4,
+    borderLeftColor: '#FF4444',
+  },
+  reasonLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#FFD700',
+    marginBottom: 8,
+  },
+  reasonText: {
+    fontSize: 15,
+    color: '#FFF',
+    lineHeight: 22,
   },
   appealTitle: {
     fontSize: 24,
