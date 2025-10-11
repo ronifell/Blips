@@ -42,6 +42,12 @@ export default function RecordScreen() {
     if (!cameraRef.current || isRecordingRef.current) return;
 
     try {
+      // Verify camera permissions again (they might have been revoked)
+      if (!permission?.granted) {
+        Alert.alert('Permission Required', 'Camera permission is required to record videos.');
+        return;
+      }
+
       // Heavy haptic feedback when starting recording
       try {
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
@@ -78,6 +84,7 @@ export default function RecordScreen() {
 
       const video = await cameraRef.current.recordAsync({
         maxDuration: 20,
+        mute: false,
       });
 
       if (video && video.uri) {
@@ -87,18 +94,28 @@ export default function RecordScreen() {
       }
     } catch (error) {
       logger.error('Error recording video:', error);
+      logger.error('Error details:', JSON.stringify(error, null, 2));
 
       // Provide specific error messages
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      const errorString = JSON.stringify(error);
 
       if (errorMessage.includes('storage') || errorMessage.includes('space')) {
         Alert.alert('Storage Error', 'Insufficient storage space to record video.');
+      } else if (errorMessage.includes('permission') || errorMessage.includes('microphone') || errorMessage.includes('audio')) {
+        Alert.alert('Permission Error', 'Microphone permission is required to record videos with audio. Please enable microphone access in Settings.');
       } else if (errorMessage.includes('camera')) {
-        Alert.alert('Camera Error', 'Failed to access camera. Please check permissions.');
+        Alert.alert('Camera Error', 'Failed to access camera. Please check permissions in Settings.');
       } else if (errorMessage.includes('codec')) {
         Alert.alert('Recording Error', 'Video encoding failed. Please try again.');
       } else {
-        Alert.alert('Recording Failed', 'An error occurred while recording. Please try again.');
+        // Show more detailed error for debugging
+        Alert.alert(
+          'Recording Failed',
+          __DEV__
+            ? `Error: ${errorMessage}\n\nFull error: ${errorString}`
+            : 'An error occurred while recording. Please check that camera and microphone permissions are enabled in Settings, then try again.'
+        );
       }
 
       // Complete state cleanup
