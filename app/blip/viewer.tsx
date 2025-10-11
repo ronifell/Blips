@@ -9,6 +9,7 @@ import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
 import { Picker } from '@react-native-picker/picker';
 import { logger } from '@/lib/utils/logger';
+import { generateSignedUrl, extractFilePath } from '../../lib/services/storage';
 
 export default function BlipViewer() {
   const router = useRouter();
@@ -37,6 +38,7 @@ export default function BlipViewer() {
   const [reportDetails, setReportDetails] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [signedVideoUrl, setSignedVideoUrl] = useState<string | null>(null);
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;
@@ -85,6 +87,22 @@ export default function BlipViewer() {
         // Load user avatar (before distance check so it shows on "too far" screen)
         if (userId) {
           loadUserAvatar();
+        }
+
+        // Generate signed URL for secure video access
+        try {
+          const filePath = extractFilePath(videoUrl);
+          const signed = await generateSignedUrl(filePath, 3600); // 1 hour expiry
+          if (isMounted) {
+            setSignedVideoUrl(signed);
+          }
+          logger.log('✅ Signed URL generated successfully');
+        } catch (error) {
+          logger.error('❌ Error generating signed URL:', error);
+          // Fallback to original URL for backward compatibility
+          if (isMounted) {
+            setSignedVideoUrl(videoUrl);
+          }
         }
 
         // Format distance for alert
@@ -482,10 +500,10 @@ export default function BlipViewer() {
 
   return (
     <View style={styles.container}>
-      {canView && (
+      {canView && signedVideoUrl && (
         <Video
           ref={videoRef}
-          source={{ uri: videoUrl }}
+          source={{ uri: signedVideoUrl }}
           style={styles.video}
           useNativeControls
           resizeMode={ResizeMode.CONTAIN}

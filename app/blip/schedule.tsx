@@ -65,7 +65,8 @@ export default function ScheduleScreen() {
       const location = await Location.getCurrentPositionAsync({});
 
       // Upload video to Supabase Storage with compression and thumbnail generation
-      const { videoUrl, thumbnailUrl } = await uploadVideo(videoUri, user.id);
+      const { videoUrl, thumbnailUrl, filePath } = await uploadVideo(videoUri, user.id);
+      logger.log('File path:', filePath); // For future signed URL implementation
 
       // Save scheduled blip to database
       await createBlip({

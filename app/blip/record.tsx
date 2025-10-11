@@ -313,8 +313,9 @@ export default function RecordScreen() {
         setTimeout(() => reject(new Error('Upload timed out after 2 minutes')), 120000);
       });
 
-      const { videoUrl, thumbnailUrl } = await Promise.race([uploadPromise, timeoutPromise]);
+      const { videoUrl, thumbnailUrl, filePath } = await Promise.race([uploadPromise, timeoutPromise]);
       logger.log('Video uploaded successfully');
+      logger.log('File path:', filePath); // For future signed URL implementation
 
       logger.log('Creating blip in database...');
       // Save blip to database with visibility

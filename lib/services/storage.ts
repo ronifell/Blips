@@ -23,12 +23,12 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
  * Upload a video file to Supabase Storage with compression and thumbnail generation
  * @param videoUri - Local URI of the video file
  * @param userId - User ID for organizing files
- * @returns Object containing video URL and thumbnail URL
+ * @returns Object containing video URL, thumbnail URL, and file path
  */
 export async function uploadVideo(
   videoUri: string,
   userId: string
-): Promise<{ videoUrl: string; thumbnailUrl: string }> {
+): Promise<{ videoUrl: string; thumbnailUrl: string; filePath: string }> {
   let compressedUri: string | null = null;
 
   try {
@@ -149,6 +149,7 @@ export async function uploadVideo(
     return {
       videoUrl,
       thumbnailUrl,
+      filePath: fullFileName, // Return file path for potential future use with signed URLs
     };
   } catch (error) {
     logger.error('Error in uploadVideo:', error);
@@ -245,26 +246,89 @@ export async function uploadProfileImage(
 }
 
 /**
+ * Generate a signed URL for a video file
+ * @param filePath - Storage path of the video (e.g., "userId/timestamp.mp4")
+ * @param expiresIn - URL expiry time in seconds (default: 1 hour)
+ * @returns Signed URL that expires after the specified time
+ */
+export async function generateSignedUrl(
+  filePath: string,
+  expiresIn: number = 3600 // 1 hour default
+): Promise<string> {
+  try {
+    logger.log(`Generating signed URL for: ${filePath}, expires in ${expiresIn}s`);
+
+    const { data, error } = await supabase.storage
+      .from('blip-videos')
+      .createSignedUrl(filePath, expiresIn);
+
+    if (error) {
+      logger.error('Error generating signed URL:', error);
+      throw new Error(`Failed to generate signed URL: ${error.message}`);
+    }
+
+    if (!data?.signedUrl) {
+      throw new Error('No signed URL returned from Supabase');
+    }
+
+    logger.log('Signed URL generated successfully');
+    return data.signedUrl;
+  } catch (error) {
+    logger.error('Error in generateSignedUrl:', error);
+    throw error;
+  }
+}
+
+/**
+ * Extract file path from a URL (for backward compatibility with existing URLs)
+ * @param url - Full URL or file path
+ * @returns Storage file path
+ */
+export function extractFilePath(url: string): string {
+  try {
+    // If it's already a path (no protocol), return as-is
+    if (!url.includes('://')) {
+      return url;
+    }
+
+    // Extract path from full URL
+    const urlObj = new URL(url);
+    const pathParts = urlObj.pathname.split('/');
+
+    // Find where the file path starts (after bucket name)
+    const bucketIndex = pathParts.indexOf('blip-videos');
+    if (bucketIndex !== -1 && bucketIndex < pathParts.length - 1) {
+      return pathParts.slice(bucketIndex + 1).join('/');
+    }
+
+    // Fallback: assume last 2 parts are userId/filename
+    return pathParts.slice(-2).join('/');
+  } catch (error) {
+    logger.error('Error extracting file path:', error);
+    return url; // Return original if parsing fails
+  }
+}
+
+/**
  * Delete a video from Supabase Storage
- * @param videoUrl - Public URL of the video to delete
+ * @param videoUrl - Public URL or file path of the video to delete
  * @returns Success boolean
  */
 export async function deleteVideo(videoUrl: string): Promise<boolean> {
   try {
-    // Extract the file path from the URL
-    const url = new URL(videoUrl);
-    const pathParts = url.pathname.split('/');
-    const fileName = pathParts.slice(-2).join('/'); // userId/timestamp.mp4
+    const filePath = extractFilePath(videoUrl);
+    logger.log(`Deleting video: ${filePath}`);
 
     const { error } = await supabase.storage
       .from('blip-videos')
-      .remove([fileName]);
+      .remove([filePath]);
 
     if (error) {
       logger.error('Error deleting video:', error);
       return false;
     }
 
+    logger.log('Video deleted successfully');
     return true;
   } catch (error) {
     logger.error('Error in deleteVideo:', error);
