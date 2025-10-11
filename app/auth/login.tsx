@@ -109,9 +109,8 @@ export default function LoginScreen() {
 
         if (userData?.is_banned) {
           logger.warn('🔐 [Login] User is banned');
-          // Don't sign them out yet - let the BanNotificationModal handle it
-          // The modal will be shown by the useBanCheck hook in _layout.tsx
-          router.replace('/tabs'); // Still navigate so they see the ban modal
+          // Don't navigate - let _layout.tsx show the ban modal
+          // The auth state change will trigger useBanCheck to show the modal
           return;
         }
 

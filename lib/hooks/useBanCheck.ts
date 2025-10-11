@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Alert } from 'react-native';
 import { supabase } from '../supabase';
 import { logger } from '../utils/logger';
 
@@ -90,12 +91,23 @@ export function useBanCheck() {
             table: 'users',
             filter: `id=eq.${userId}`,
           },
-          (payload) => {
+          async (payload) => {
             logger.log('🔴 REALTIME: Ban status changed!', payload);
             const newData = payload.new as any;
 
             if (newData.is_banned) {
               logger.log('🚫 REALTIME: User was just banned!');
+
+              // Sign out user immediately
+              await supabase.auth.signOut();
+
+              // Show alert
+              Alert.alert(
+                'Account Banned',
+                'Your account has been banned from using Blipss.',
+                [{ text: 'OK' }]
+              );
+
               setBanStatus({
                 isBanned: true,
                 userId: userId,
