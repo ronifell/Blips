@@ -48,7 +48,13 @@ export default function ConversationScreen() {
     if (!params.conversationId) return;
 
     const subscription = subscribeToMessages(params.conversationId, (newMessage) => {
-      setMessages((prev) => [...prev, newMessage]);
+      setMessages((prev) => {
+        // Check if message already exists (prevents duplicates)
+        if (prev.some((msg) => msg.id === newMessage.id)) {
+          return prev;
+        }
+        return [...prev, newMessage];
+      });
       markAsRead();
       // Scroll to bottom when new message arrives
       setTimeout(() => {
@@ -91,7 +97,13 @@ export default function ConversationScreen() {
     try {
       const newMessage = await sendMessage(params.conversationId, messageContent);
       if (newMessage) {
-        setMessages((prev) => [...prev, newMessage]);
+        setMessages((prev) => {
+          // Check if message already exists (prevents duplicates)
+          if (prev.some((msg) => msg.id === newMessage.id)) {
+            return prev;
+          }
+          return [...prev, newMessage];
+        });
         // Scroll to bottom after sending
         setTimeout(() => {
           flatListRef.current?.scrollToEnd({ animated: true });
