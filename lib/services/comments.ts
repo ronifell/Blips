@@ -1,0 +1,463 @@
+import { supabase } from '../supabase';
+import { logger } from '../utils/logger';
+
+export interface BlipComment {
+  id: string;
+  blip_id: string;
+  user_id: string;
+  parent_comment_id: string | null;
+  content: string;
+  is_owner_engaged: boolean;
+  created_at: string;
+  updated_at: string;
+  // Joined data
+  user?: {
+    username: string;
+    avatar_url: string | null;
+  };
+  likes_count?: number;
+  is_liked?: boolean;
+  replies?: BlipComment[];
+}
+
+export interface CreateCommentInput {
+  blip_id: string;
+  content: string;
+  parent_comment_id?: string;
+}
+
+export type CommentFilter = 'recent' | 'most_liked' | 'owner_engaged';
+
+/**
+ * Create a new comment on a blip
+ */
+export async function createComment(input: CreateCommentInput): Promise<BlipComment | null> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      throw new Error('User not authenticated');
+    }
+
+    const { data, error } = await supabase
+      .from('blip_comments')
+      .insert([
+        {
+          blip_id: input.blip_id,
+          user_id: user.id,
+          parent_comment_id: input.parent_comment_id || null,
+          content: input.content,
+        },
+      ])
+      .select(`
+        *,
+        user:users!blip_comments_user_id_fkey (
+          username,
+          avatar_url
+        )
+      `)
+      .single();
+
+    if (error) {
+      logger.error('Error creating comment:', error);
+      throw error;
+    }
+
+    return data as BlipComment;
+  } catch (error) {
+    logger.error('Error in createComment:', error);
+    throw error;
+  }
+}
+
+/**
+ * Get comments for a blip with optional filtering
+ */
+export async function getBlipComments(
+  blipId: string,
+  filter: CommentFilter = 'recent'
+): Promise<BlipComment[]> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    // Base query for top-level comments only
+    let query = supabase
+      .from('blip_comments')
+      .select(`
+        *,
+        user:users!blip_comments_user_id_fkey (
+          username,
+          avatar_url
+        )
+      `)
+      .eq('blip_id', blipId)
+      .is('parent_comment_id', null);
+
+    // Apply filtering
+    switch (filter) {
+      case 'recent':
+        query = query.order('created_at', { ascending: false });
+        break;
+      case 'most_liked':
+        // We'll count likes in a subquery
+        break;
+      case 'owner_engaged':
+        query = query.eq('is_owner_engaged', true).order('created_at', { ascending: false });
+        break;
+    }
+
+    const { data: comments, error } = await query;
+
+    if (error) {
+      logger.error('Error fetching comments:', error);
+      throw error;
+    }
+
+    if (!comments) return [];
+
+    // Fetch replies for each comment
+    const commentsWithReplies = await Promise.all(
+      comments.map(async (comment) => {
+        const { data: replies } = await supabase
+          .from('blip_comments')
+          .select(`
+            *,
+            user:users!blip_comments_user_id_fkey (
+              username,
+              avatar_url
+            )
+          `)
+          .eq('parent_comment_id', comment.id)
+          .order('created_at', { ascending: true });
+
+        return {
+          ...comment,
+          replies: replies || [],
+        };
+      })
+    );
+
+    // Fetch like counts and user's like status for all comments
+    const enrichedComments = await Promise.all(
+      commentsWithReplies.map(async (comment) => {
+        const { count: likesCount } = await supabase
+          .from('blip_comment_likes')
+          .select('*', { count: 'exact', head: true })
+          .eq('comment_id', comment.id);
+
+        let isLiked = false;
+        if (user) {
+          const { data: userLike } = await supabase
+            .from('blip_comment_likes')
+            .select('id')
+            .eq('comment_id', comment.id)
+            .eq('user_id', user.id)
+            .maybeSingle();
+
+          isLiked = !!userLike;
+        }
+
+        // Also fetch likes for replies
+        const enrichedReplies = await Promise.all(
+          (comment.replies || []).map(async (reply) => {
+            const { count: replyLikesCount } = await supabase
+              .from('blip_comment_likes')
+              .select('*', { count: 'exact', head: true })
+              .eq('comment_id', reply.id);
+
+            let isReplyLiked = false;
+            if (user) {
+              const { data: userReplyLike } = await supabase
+                .from('blip_comment_likes')
+                .select('id')
+                .eq('comment_id', reply.id)
+                .eq('user_id', user.id)
+                .maybeSingle();
+
+              isReplyLiked = !!userReplyLike;
+            }
+
+            return {
+              ...reply,
+              likes_count: replyLikesCount || 0,
+              is_liked: isReplyLiked,
+            };
+          })
+        );
+
+        return {
+          ...comment,
+          likes_count: likesCount || 0,
+          is_liked: isLiked,
+          replies: enrichedReplies,
+        };
+      })
+    );
+
+    // Sort by most liked if that filter was selected
+    if (filter === 'most_liked') {
+      enrichedComments.sort((a, b) => (b.likes_count || 0) - (a.likes_count || 0));
+    }
+
+    return enrichedComments as BlipComment[];
+  } catch (error) {
+    logger.error('Error in getBlipComments:', error);
+    return [];
+  }
+}
+
+/**
+ * Get a user's owner-engaged threads (for remote access)
+ * Returns top-level comments where the user commented and the owner engaged
+ */
+export async function getUserOwnerEngagedThreads(userId: string): Promise<BlipComment[]> {
+  try {
+    const { data: comments, error } = await supabase
+      .from('blip_comments')
+      .select(`
+        *,
+        user:users!blip_comments_user_id_fkey (
+          username,
+          avatar_url
+        ),
+        blip:blips!blip_comments_blip_id_fkey (
+          id,
+          thumbnail_url,
+          latitude,
+          longitude,
+          user_id
+        )
+      `)
+      .eq('user_id', userId)
+      .eq('is_owner_engaged', true)
+      .is('parent_comment_id', null)
+      .order('updated_at', { ascending: false });
+
+    if (error) {
+      logger.error('Error fetching owner-engaged threads:', error);
+      throw error;
+    }
+
+    return (comments || []) as BlipComment[];
+  } catch (error) {
+    logger.error('Error in getUserOwnerEngagedThreads:', error);
+    return [];
+  }
+}
+
+/**
+ * Get a specific comment thread (for remote access)
+ */
+export async function getCommentThread(commentId: string): Promise<BlipComment | null> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    const { data: comment, error } = await supabase
+      .from('blip_comments')
+      .select(`
+        *,
+        user:users!blip_comments_user_id_fkey (
+          username,
+          avatar_url
+        ),
+        blip:blips!blip_comments_blip_id_fkey (
+          id,
+          thumbnail_url,
+          latitude,
+          longitude,
+          user_id,
+          user:users!blips_user_id_fkey (
+            username
+          )
+        )
+      `)
+      .eq('id', commentId)
+      .single();
+
+    if (error) {
+      logger.error('Error fetching comment thread:', error);
+      throw error;
+    }
+
+    // Fetch all replies in the thread
+    const { data: replies } = await supabase
+      .from('blip_comments')
+      .select(`
+        *,
+        user:users!blip_comments_user_id_fkey (
+          username,
+          avatar_url
+        )
+      `)
+      .eq('parent_comment_id', commentId)
+      .order('created_at', { ascending: true });
+
+    // Fetch like counts
+    const { count: likesCount } = await supabase
+      .from('blip_comment_likes')
+      .select('*', { count: 'exact', head: true })
+      .eq('comment_id', commentId);
+
+    let isLiked = false;
+    if (user) {
+      const { data: userLike } = await supabase
+        .from('blip_comment_likes')
+        .select('id')
+        .eq('comment_id', commentId)
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      isLiked = !!userLike;
+    }
+
+    // Enrich replies with like data
+    const enrichedReplies = await Promise.all(
+      (replies || []).map(async (reply) => {
+        const { count: replyLikesCount } = await supabase
+          .from('blip_comment_likes')
+          .select('*', { count: 'exact', head: true })
+          .eq('comment_id', reply.id);
+
+        let isReplyLiked = false;
+        if (user) {
+          const { data: userReplyLike } = await supabase
+            .from('blip_comment_likes')
+            .select('id')
+            .eq('comment_id', reply.id)
+            .eq('user_id', user.id)
+            .maybeSingle();
+
+          isReplyLiked = !!userReplyLike;
+        }
+
+        return {
+          ...reply,
+          likes_count: replyLikesCount || 0,
+          is_liked: isReplyLiked,
+        };
+      })
+    );
+
+    return {
+      ...comment,
+      likes_count: likesCount || 0,
+      is_liked: isLiked,
+      replies: enrichedReplies,
+    } as BlipComment;
+  } catch (error) {
+    logger.error('Error in getCommentThread:', error);
+    return null;
+  }
+}
+
+/**
+ * Toggle like on a comment
+ */
+export async function toggleCommentLike(commentId: string): Promise<boolean> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      throw new Error('User not authenticated');
+    }
+
+    // Check if user already liked this comment
+    const { data: existingLike } = await supabase
+      .from('blip_comment_likes')
+      .select('id')
+      .eq('comment_id', commentId)
+      .eq('user_id', user.id)
+      .maybeSingle();
+
+    if (existingLike) {
+      // Unlike
+      const { error: deleteError } = await supabase
+        .from('blip_comment_likes')
+        .delete()
+        .eq('comment_id', commentId)
+        .eq('user_id', user.id);
+
+      if (deleteError) {
+        logger.error('Error deleting like:', deleteError);
+        throw deleteError;
+      }
+
+      return false; // Unliked
+    } else {
+      // Like
+      const { error: insertError } = await supabase
+        .from('blip_comment_likes')
+        .insert([
+          {
+            comment_id: commentId,
+            user_id: user.id,
+          },
+        ]);
+
+      if (insertError) {
+        logger.error('Error inserting like:', insertError);
+        throw insertError;
+      }
+
+      return true; // Liked
+    }
+  } catch (error) {
+    logger.error('Error in toggleCommentLike:', error);
+    throw error;
+  }
+}
+
+/**
+ * Delete a comment (and all its replies)
+ */
+export async function deleteComment(commentId: string): Promise<boolean> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      throw new Error('User not authenticated');
+    }
+
+    const { error } = await supabase
+      .from('blip_comments')
+      .delete()
+      .eq('id', commentId)
+      .eq('user_id', user.id); // Only owner can delete
+
+    if (error) {
+      logger.error('Error deleting comment:', error);
+      throw error;
+    }
+
+    return true;
+  } catch (error) {
+    logger.error('Error in deleteComment:', error);
+    return false;
+  }
+}
+
+/**
+ * Check if user can comment remotely on a blip (owner-engaged)
+ */
+export async function canCommentRemotely(blipId: string, userId: string): Promise<boolean> {
+  try {
+    const { data: comments, error } = await supabase
+      .from('blip_comments')
+      .select('id')
+      .eq('blip_id', blipId)
+      .eq('user_id', userId)
+      .eq('is_owner_engaged', true)
+      .is('parent_comment_id', null)
+      .limit(1);
+
+    if (error) {
+      logger.error('Error checking remote comment ability:', error);
+      return false;
+    }
+
+    return (comments && comments.length > 0) || false;
+  } catch (error) {
+    logger.error('Error in canCommentRemotely:', error);
+    return false;
+  }
+}
