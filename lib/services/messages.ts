@@ -46,11 +46,12 @@ export interface Message {
 async function areUsersFriends(userId1: string, userId2: string): Promise<boolean> {
   try {
     const { data, error } = await supabase
-      .from('friendships')
+      .from('friend_requests')
       .select('id')
       .or(
-        `and(user_id.eq.${userId1},friend_id.eq.${userId2}),and(user_id.eq.${userId2},friend_id.eq.${userId1})`
+        `and(sender_id.eq.${userId1},receiver_id.eq.${userId2}),and(sender_id.eq.${userId2},receiver_id.eq.${userId1})`
       )
+      .eq('status', 'accepted')
       .maybeSingle();
 
     if (error) {
