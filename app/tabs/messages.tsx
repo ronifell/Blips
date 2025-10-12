@@ -255,7 +255,7 @@ export default function MessagesScreen() {
           >
             Requests
           </Text>
-          {requests.length > 0 && activeTab === 'requests' && (
+          {requests.length > 0 && (
             <View style={styles.tabBadge}>
               <Text style={styles.tabBadgeText}>{requests.length}</Text>
             </View>
