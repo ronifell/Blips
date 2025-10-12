@@ -351,14 +351,14 @@ interface LocationCoords {
   longitudeDelta: number;
 }
 
-type FilterTab = 'Public' | 'Followers' | 'Friends' | 'My Blips' | 'Filter';
+type FilterTab = 'Public' | 'Following' | 'Friends' | 'My Blips' | 'Filter';
 
 // Helper function to get filter color
 const getFilterColor = (filter: FilterTab): string => {
   switch (filter) {
     case 'Public':
       return '#5B7FFF'; // Blue
-    case 'Followers':
+    case 'Following':
       return '#FF8C00'; // Orange
     case 'Friends':
       return '#9B59B6'; // Purple
@@ -490,6 +490,21 @@ export default function MapScreen() {
         });
 
         logger.log('Current location:', currentLocation.coords);
+
+        // DEV OVERRIDE: Use test location for Simulator (Ventura/Santa Barbara area)
+        // Comment this out for production or when testing actual device location
+        const useTestLocation = __DEV__ && currentLocation.coords.latitude === 37.785834;
+        if (useTestLocation) {
+          logger.log('📍 Using test location override for Simulator');
+          currentLocation = {
+            ...currentLocation,
+            coords: {
+              ...currentLocation.coords,
+              latitude: 34.261741489788,
+              longitude: -119.232647295308,
+            },
+          };
+        }
 
         const newLocation = {
           latitude: currentLocation.coords.latitude,
@@ -1038,18 +1053,14 @@ export default function MapScreen() {
         // Only show user's own blips
         nearbyBlips = nearbyBlips.filter(blip => blip.user_id === user.id);
         logger.log('🔍 After My Blips filter:', nearbyBlips.length);
-      } else if (activeFilter === 'Followers' && user) {
-        // Only show blips from users the current user follows (excluding own blips)
-        // WORKAROUND: Skip this filter entirely to avoid hanging Supabase query
-        logger.warn('⚠️ Followers filter temporarily disabled due to Supabase client issues');
-        // Show all blips for now
-        logger.log('🔍 After Followers filter (disabled):', nearbyBlips.length);
+      } else if (activeFilter === 'Following' && user) {
+        // Only show blips from users the current user follows
+        nearbyBlips = nearbyBlips.filter(blip => followingIds.includes(blip.user_id));
+        logger.log('🔍 After Following filter:', nearbyBlips.length);
       } else if (activeFilter === 'Friends' && user) {
-        // Only show blips from accepted friends (excluding own blips)
-        // WORKAROUND: Skip this filter entirely to avoid hanging Supabase query
-        logger.warn('⚠️ Friends filter temporarily disabled due to Supabase client issues');
-        // Show all blips for now
-        logger.log('🔍 After Friends filter (disabled):', nearbyBlips.length);
+        // Only show blips from accepted friends
+        nearbyBlips = nearbyBlips.filter(blip => friendIds.includes(blip.user_id));
+        logger.log('🔍 After Friends filter:', nearbyBlips.length);
       } else if (activeFilter === 'Public') {
         // Show all blips (including user's own)
         // No filtering needed - show everything
@@ -1179,7 +1190,22 @@ export default function MapScreen() {
     if (!mapRef.current) return;
 
     // Get current location
-    const currentLocation = await Location.getCurrentPositionAsync({});
+    let currentLocation = await Location.getCurrentPositionAsync({});
+
+    // DEV OVERRIDE: Use test location for Simulator
+    const useTestLocation = __DEV__ && currentLocation.coords.latitude === 37.785834;
+    if (useTestLocation) {
+      logger.log('📍 Using test location override for Home button');
+      currentLocation = {
+        ...currentLocation,
+        coords: {
+          ...currentLocation.coords,
+          latitude: 34.261741489788,
+          longitude: -119.232647295308,
+        },
+      };
+    }
+
     const newLocation = {
       latitude: currentLocation.coords.latitude,
       longitude: currentLocation.coords.longitude,
@@ -1425,7 +1451,7 @@ export default function MapScreen() {
       {/* Filter Tabs */}
       <View style={styles.filterContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterTabs}>
-          {(['Public', 'Followers', 'Friends', 'My Blips', 'Filter'] as FilterTab[]).map((tab) => (
+          {(['Public', 'Following', 'Friends', 'My Blips', 'Filter'] as FilterTab[]).map((tab) => (
             <TouchableOpacity
               key={tab}
               style={[
