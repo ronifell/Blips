@@ -140,7 +140,9 @@ export async function getNearbyBlips(
     logger.log('[getNearbyBlips] Using auth token:', userToken ? `${userToken.substring(0, 20)}...` : 'NONE');
 
     // Fetch all public blips using direct HTTP fetch
-    const url = `${supabaseUrl}/rest/v1/blips?select=*&is_public=eq.true&scheduled_at=is.null&limit=100`;
+    // Only exclude blips scheduled for the future (not blips whose scheduled time has passed)
+    const now = new Date().toISOString();
+    const url = `${supabaseUrl}/rest/v1/blips?select=*&is_public=eq.true&or=(scheduled_at.is.null,scheduled_at.lte.${now})&limit=100`;
 
     const response = await fetch(url, {
       method: 'GET',
