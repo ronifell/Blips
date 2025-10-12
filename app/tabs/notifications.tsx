@@ -25,6 +25,7 @@ interface Notification {
   user?: {
     username: string;
     avatar_url: string | null;
+    is_verified?: boolean;
   };
   blip?: {
     thumbnail_url: string | null;
@@ -127,7 +128,7 @@ export default function NotificationsScreen() {
           id,
           created_at,
           follower_id,
-          users!followers_follower_id_fkey (username, avatar_url)
+          users!followers_follower_id_fkey (username, avatar_url, is_verified)
         `)
         .eq('following_id', user.id)
         .order('created_at', { ascending: false })
@@ -150,7 +151,7 @@ export default function NotificationsScreen() {
             created_at,
             user_id,
             blip_id,
-            users (username, avatar_url),
+            users (username, avatar_url, is_verified),
             blips (thumbnail_url, video_url)
           `)
           .in('blip_id', userBlipIds)
@@ -189,10 +190,19 @@ export default function NotificationsScreen() {
         });
       });
 
-      // Sort by date
-      allNotifications.sort((a, b) =>
-        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-      );
+      // Sort by verified status first, then by date
+      // Verified users appear at the top within the same time period
+      allNotifications.sort((a, b) => {
+        // First sort by verification status (verified users first)
+        const aVerified = a.user?.is_verified || false;
+        const bVerified = b.user?.is_verified || false;
+
+        if (aVerified && !bVerified) return -1;
+        if (!aVerified && bVerified) return 1;
+
+        // If same verification status, sort by date
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      });
 
       setNotifications(allNotifications);
     } catch (error) {
@@ -273,7 +283,8 @@ export default function NotificationsScreen() {
 
         <View style={styles.notificationTextContainer}>
           <Text style={styles.notificationText}>
-            <Text style={styles.username}>{item.user?.username}</Text>{' '}
+            <Text style={styles.username}>{item.user?.username}</Text>
+            {item.user?.is_verified && <Text style={styles.verifiedBadge}> ✓</Text>}{' '}
             {getNotificationText(item)}{' '}
             <Text style={styles.timeAgo}>{getTimeAgo(item.created_at)}</Text>
           </Text>
@@ -511,6 +522,11 @@ const styles = StyleSheet.create({
   username: {
     fontWeight: '600',
     color: '#333',
+  },
+  verifiedBadge: {
+    fontSize: 14,
+    color: '#1DA1F2',
+    fontWeight: 'bold',
   },
   timeAgo: {
     color: '#999',

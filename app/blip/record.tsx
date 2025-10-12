@@ -22,6 +22,8 @@ export default function RecordScreen() {
   const [zoom, setZoom] = useState(0);
   const [selectedPrivacy, setSelectedPrivacy] = useState<'public' | 'friends_only' | null>(null);
   const [showPostOptionsModal, setShowPostOptionsModal] = useState(false);
+  const [isVerified, setIsVerified] = useState(false);
+  const [maxDuration, setMaxDuration] = useState(30); // Default 30s for regular users
   const cameraRef = useRef<CameraView>(null);
   const videoRef = useRef<Video>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -34,6 +36,29 @@ export default function RecordScreen() {
     (async () => {
       if (!permission?.granted) {
         await requestPermission();
+      }
+
+      // Check if user is verified to set max recording duration
+      try {
+        const { data: { user } } = await supabase.auth.getUser();
+        if (user) {
+          const { data } = await supabase
+            .from('users')
+            .select('is_verified')
+            .eq('id', user.id)
+            .single();
+
+          if (data?.is_verified) {
+            setIsVerified(true);
+            setMaxDuration(45); // Verified users get 45 seconds
+          } else {
+            setIsVerified(false);
+            setMaxDuration(30); // Regular users get 30 seconds
+          }
+        }
+      } catch (error) {
+        logger.error('Error checking verification status:', error);
+        setMaxDuration(30); // Default to 30 seconds on error
       }
     })();
   }, []);
@@ -74,16 +99,16 @@ export default function RecordScreen() {
       // Start timer
       timerRef.current = setInterval(() => {
         setRecordingTime((prev) => {
-          if (prev >= 19) {
+          if (prev >= maxDuration - 1) {
             stopRecording();
-            return 20;
+            return maxDuration;
           }
           return prev + 1;
         });
       }, 1000);
 
       const video = await cameraRef.current.recordAsync({
-        maxDuration: 20,
+        maxDuration: maxDuration,
         mute: false,
       });
 
@@ -481,7 +506,7 @@ export default function RecordScreen() {
             <View style={styles.recordingIndicator} pointerEvents="none">
               <View style={styles.recordingDot} />
               <Text style={styles.recordingText}>
-                Recording: {recordingTime}s / 20s
+                Recording: {recordingTime}s / {maxDuration}s{isVerified ? ' ⭐' : ''}
               </Text>
             </View>
           )}

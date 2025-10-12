@@ -243,7 +243,7 @@ interface UserBlip {
 export default function ProfileScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, isAdmin } = useAuth();
   const userId = params.userId as string;
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -542,14 +542,14 @@ export default function ProfileScreen() {
   const handleMessage = async () => {
     if (!currentUser || !profile) return;
 
-    const conversationId = await getOrCreateConversation(currentUser.id, profile.id);
-    if (conversationId) {
+    const conversation = await getOrCreateConversation(profile.id);
+    if (conversation) {
       router.push({
-        pathname: '/chats/[conversationId]',
+        pathname: '/messages/conversation',
         params: {
-          conversationId,
-          otherUserId: profile.id,
-          otherUsername: profile.username,
+          conversationId: conversation.id,
+          userId: profile.id,
+          username: profile.username,
         },
       });
     }
@@ -720,17 +720,26 @@ export default function ProfileScreen() {
 
     if (Platform.OS === 'ios') {
       if (isOwnProfile) {
-        // Own profile - show Edit Display Name and Log Out
+        // Own profile - show Edit Display Name, Apply for Verification, Admin options (if admin), and Log Out
+        const options = isAdmin
+          ? ['Cancel', 'Edit Display Name', 'Apply for Verification', 'Admin: Verify Users', 'Log Out']
+          : ['Cancel', 'Edit Display Name', 'Apply for Verification', 'Log Out'];
+        const destructiveButtonIndex = isAdmin ? 4 : 3;
+
         ActionSheetIOS.showActionSheetWithOptions(
           {
-            options: ['Cancel', 'Edit Display Name', 'Log Out'],
-            destructiveButtonIndex: 2,
+            options,
+            destructiveButtonIndex,
             cancelButtonIndex: 0,
           },
           async (buttonIndex) => {
             if (buttonIndex === 1) {
               handleEditDisplayName();
             } else if (buttonIndex === 2) {
+              router.push('/apply-verification');
+            } else if (isAdmin && buttonIndex === 3) {
+              router.push('/admin/verify');
+            } else if (buttonIndex === (isAdmin ? 4 : 3)) {
               await handleLogout();
             }
           }
@@ -753,23 +762,34 @@ export default function ProfileScreen() {
     } else {
       // Android
       if (isOwnProfile) {
-        Alert.alert(
-          'Menu',
-          'Choose an option',
-          [
-            { text: 'Cancel', style: 'cancel' },
-            {
-              text: 'Edit Display Name',
-              onPress: handleEditDisplayName,
-            },
-            {
-              text: 'Log Out',
-              style: 'destructive',
-              onPress: handleLogout,
-            },
-          ]
-        );
-      } else {
+        const androidOptions = [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Edit Display Name',
+            onPress: handleEditDisplayName,
+          },
+          {
+            text: 'Apply for Verification',
+            onPress: () => router.push('/apply-verification'),
+          },
+        ];
+
+        // Add admin option if user is admin
+        if (isAdmin) {
+          androidOptions.push({
+            text: 'Admin: Verify Users',
+            onPress: () => router.push('/admin/verify'),
+          });
+        }
+
+        androidOptions.push({
+          text: 'Log Out',
+          style: 'destructive',
+          onPress: handleLogout,
+        });
+
+        Alert.alert('Menu', 'Choose an option', androidOptions);
+      } else{
         Alert.alert(
           'Menu',
           'Choose an option',
@@ -1133,7 +1153,14 @@ export default function ProfileScreen() {
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Text style={styles.backIcon}>←</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>@{profile.username}</Text>
+        <View style={styles.headerTitleContainer}>
+          <Text style={styles.headerTitle}>@{profile.username}</Text>
+          {profile.is_verified && (
+            <View style={styles.headerVerifiedBadge}>
+              <Text style={styles.verifiedIcon}>✓</Text>
+            </View>
+          )}
+        </View>
         <TouchableOpacity style={styles.menuButton} onPress={handleMenuPress}>
           <Text style={styles.menuIcon}>⋮</Text>
         </TouchableOpacity>
@@ -1340,10 +1367,23 @@ const styles = StyleSheet.create({
     fontSize: 24,
     color: '#333',
   },
+  headerTitleContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   headerTitle: {
     fontSize: 18,
     fontWeight: 'bold',
     color: '#333',
+  },
+  headerVerifiedBadge: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#4A90E2',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   menuButton: {
     width: 40,
