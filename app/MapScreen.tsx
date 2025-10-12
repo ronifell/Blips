@@ -371,43 +371,32 @@ const getFilterColor = (filter: FilterTab): string => {
   }
 };
 
-// Helper function to get marker border color based on blip properties and filter
+// Helper function to get marker border color based on blip properties
+// Always show relationship-based colors (don't change colors when filters change)
 const getMarkerBorderColor = (
   blip: BlipWithDistance,
-  activeFilter: FilterTab,
   currentUserId?: string,
   friendIds?: string[],
   followingIds?: string[]
 ): string => {
-  // On Public filter, show relationship-based colors
-  if (activeFilter === 'Public') {
-    // User's own private blips = Black (not public and not friends-only)
-    if (blip.user_id === currentUserId && !blip.is_public && blip.visibility !== 'friends_only') {
-      return '#000000'; // Black for private
-    }
-    // User's own public/friends-only blips = Green
-    if (blip.user_id === currentUserId) {
-      return '#2ECC71'; // Green
-    }
-    // Friends = Purple
-    if (friendIds && friendIds.includes(blip.user_id)) {
-      return '#9B59B6'; // Purple
-    }
-    // Following = Orange
-    if (followingIds && followingIds.includes(blip.user_id)) {
-      return '#FF8C00'; // Orange
-    }
-    // Everyone else = Blue
-    return '#5B7FFF'; // Blue
-  }
-
-  // On other filters, use the filter color, except for private blips
+  // User's own private blips = Black (not public and not friends-only)
   if (blip.user_id === currentUserId && !blip.is_public && blip.visibility !== 'friends_only') {
     return '#000000'; // Black for private
   }
-
-  // Otherwise, use the active filter color
-  return getFilterColor(activeFilter);
+  // User's own public/friends-only blips = Green
+  if (blip.user_id === currentUserId) {
+    return '#2ECC71'; // Green
+  }
+  // Friends = Purple
+  if (friendIds && friendIds.includes(blip.user_id)) {
+    return '#9B59B6'; // Purple
+  }
+  // Following = Orange
+  if (followingIds && followingIds.includes(blip.user_id)) {
+    return '#FF8C00'; // Orange
+  }
+  // Everyone else = Blue
+  return '#5B7FFF'; // Blue
 };
 
 export default function MapScreen() {
@@ -615,7 +604,7 @@ export default function MapScreen() {
     };
   }, [user]); // Re-run when user becomes available
 
-  // Refresh blips when screen comes into focus or filter changes
+  // Refresh blips when screen comes into focus (but NOT when filter changes)
   useFocusEffect(
     React.useCallback(() => {
       logger.log('🔄 Map screen focused');
@@ -634,7 +623,7 @@ export default function MapScreen() {
       loadUserAvatar();
       // Load relationships for color-coding markers
       loadRelationships();
-    }, [location, activeFilter])
+    }, [location]) // Removed activeFilter dependency
   );
 
   // Subscribe to real-time updates for notification count
@@ -1025,55 +1014,18 @@ export default function MapScreen() {
     }, 15000); // 15 second timeout
 
     try {
-      // Skip DELETE query - it might be causing hangs
-      // await supabase
-      //   .from('blips')
-      //   .delete()
-      //   .lte('delete_at', new Date().toISOString());
-
-      let nearbyBlips = await getNearbyBlips(lat, lng, 50000); // Get all blips within 50km radius (increased for global map exploration)
+      // Fetch ALL nearby blips without filtering
+      // Filtering will be done synchronously in render
+      const nearbyBlips = await getNearbyBlips(lat, lng, 50000); // Get all blips within 50km radius
       clearTimeout(timeoutId); // Clear timeout if successful
-      logger.log('📍 Fetched blips from DB:', nearbyBlips.length);
-      logger.log('🔍 Active filter:', activeFilter);
+      logger.log('📍 Fetched ALL blips from DB:', nearbyBlips.length);
 
       // CRITICAL FIX: Check if getNearbyBlips silently failed and returned empty array
-      // If we got empty array but expected data, check for network/auth issues
       if (nearbyBlips.length === 0) {
         logger.warn('⚠️ No blips returned - could be empty result or silent error');
       }
 
-      // If filterUserId is set, show only that user's blips
-      if (filterUserId) {
-        nearbyBlips = nearbyBlips.filter(blip => blip.user_id === filterUserId);
-        setActiveFilter('Filter' as FilterTab);
-        logger.log('🔍 After filterUserId:', nearbyBlips.length);
-      }
-      // Otherwise apply regular filters
-      else if (activeFilter === 'My Blips' && user) {
-        // Only show user's own blips
-        nearbyBlips = nearbyBlips.filter(blip => blip.user_id === user.id);
-        logger.log('🔍 After My Blips filter:', nearbyBlips.length);
-      } else if (activeFilter === 'Following' && user) {
-        // Only show blips from users the current user follows
-        nearbyBlips = nearbyBlips.filter(blip => followingIds.includes(blip.user_id));
-        logger.log('🔍 After Following filter:', nearbyBlips.length);
-      } else if (activeFilter === 'Friends' && user) {
-        // Only show blips from accepted friends
-        nearbyBlips = nearbyBlips.filter(blip => friendIds.includes(blip.user_id));
-        logger.log('🔍 After Friends filter:', nearbyBlips.length);
-      } else if (activeFilter === 'Public') {
-        // Show all blips (including user's own)
-        // No filtering needed - show everything
-        logger.log('🔍 Public filter - showing all blips');
-      }
-
-      logger.log('✅ Final blips to display:', nearbyBlips.length);
-      logger.log('🔧 [DEBUG] Sample blip structure:', nearbyBlips.length > 0 ? {
-        id: nearbyBlips[0].id,
-        user_id: nearbyBlips[0].user_id,
-        has_distance_meters: 'distance_meters' in nearbyBlips[0],
-        distance_meters: nearbyBlips[0].distance_meters,
-      } : 'No blips to sample');
+      // Store all blips without filtering
       setBlips(nearbyBlips);
       setBlipsError(null);
     } catch (error) {
@@ -1098,16 +1050,51 @@ export default function MapScreen() {
       clearTimeout(timeoutId); // Always clear timeout
       setIsLoadingBlips(false);
     }
-  }, [activeFilter, filterUserId, user]);
+  }, []); // No dependencies - only refetch on location change
+
+  // Filter blips synchronously based on active filter
+  const filteredBlips = useMemo(() => {
+    logger.log('🔍 Filtering blips. Total:', blips.length, 'Filter:', activeFilter);
+
+    // If filterUserId is set, show only that user's blips
+    if (filterUserId) {
+      const filtered = blips.filter(blip => blip.user_id === filterUserId);
+      logger.log('🔍 After filterUserId:', filtered.length);
+      return filtered;
+    }
+
+    // Otherwise apply regular filters
+    if (activeFilter === 'My Blips' && user) {
+      const filtered = blips.filter(blip => blip.user_id === user.id);
+      logger.log('🔍 After My Blips filter:', filtered.length);
+      return filtered;
+    }
+
+    if (activeFilter === 'Following' && user) {
+      const filtered = blips.filter(blip => followingIds.includes(blip.user_id));
+      logger.log('🔍 After Following filter:', filtered.length);
+      return filtered;
+    }
+
+    if (activeFilter === 'Friends' && user) {
+      const filtered = blips.filter(blip => friendIds.includes(blip.user_id));
+      logger.log('🔍 After Friends filter:', filtered.length);
+      return filtered;
+    }
+
+    // Public filter shows everything
+    logger.log('🔍 Public filter - showing all blips:', blips.length);
+    return blips;
+  }, [blips, activeFilter, filterUserId, user, friendIds, followingIds]);
 
   // Simple clustering based on proximity
   const clusteredMarkers = useMemo(() => {
-    logger.log('🗺️ [clusteredMarkers] Creating markers for blips:', blips.length);
-    logger.log('🗺️ [clusteredMarkers] First blip sample:', blips.length > 0 ? {
-      id: blips[0].id,
-      lat: blips[0].latitude,
-      lng: blips[0].longitude,
-      distance_meters: blips[0].distance_meters,
+    logger.log('🗺️ [clusteredMarkers] Creating markers for filtered blips:', filteredBlips.length);
+    logger.log('🗺️ [clusteredMarkers] First blip sample:', filteredBlips.length > 0 ? {
+      id: filteredBlips[0].id,
+      lat: filteredBlips[0].latitude,
+      lng: filteredBlips[0].longitude,
+      distance_meters: filteredBlips[0].distance_meters,
     } : 'No blips');
 
     const CLUSTER_DISTANCE = 0.0002; // Adjust this to control clustering sensitivity
@@ -1115,10 +1102,10 @@ export default function MapScreen() {
     const clusters: Array<{ lat: number; lng: number; count: number; blips: BlipWithDistance[] }> = [];
     const singles: BlipWithDistance[] = [];
 
-    blips.forEach((blip) => {
+    filteredBlips.forEach((blip) => {
       if (processed.has(blip.id)) return;
 
-      const nearby = blips.filter((other) => {
+      const nearby = filteredBlips.filter((other) => {
         if (other.id === blip.id || processed.has(other.id)) return false;
         const dist = Math.sqrt(
           Math.pow(blip.latitude - other.latitude, 2) +
@@ -1141,7 +1128,7 @@ export default function MapScreen() {
 
     logger.log('🗺️ Clusters:', clusters.length, 'Singles:', singles.length);
     return { clusters, singles };
-  }, [blips]);
+  }, [filteredBlips]);
 
   const handleDropBlip = async () => {
     if (!mapRef.current) {
@@ -1358,7 +1345,7 @@ export default function MapScreen() {
               userId={blip.user_id}
               hasViewed={blip.has_viewed}
               isScheduled={blip.is_scheduled}
-              borderColor={getMarkerBorderColor(blip, activeFilter, user?.id, friendIds, followingIds)}
+              borderColor={getMarkerBorderColor(blip, user?.id, friendIds, followingIds)}
             />
           </Marker>
         ))}
