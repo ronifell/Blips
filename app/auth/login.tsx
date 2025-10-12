@@ -97,14 +97,12 @@ export default function LoginScreen() {
           .from('users')
           .select('is_banned, username')
           .eq('id', data.user.id)
-          .single();
+          .maybeSingle();
 
         if (userError) {
           logger.error('🔐 [Login] Error checking ban status:', userError);
-          Alert.alert('Error', 'Failed to verify account status. Please try again.');
-          await supabase.auth.signOut();
-          setIsLoading(false);
-          return;
+          // Don't block login on database errors - let useBanCheck handle it
+          logger.log('🔐 [Login] Proceeding despite error, useBanCheck will handle ban detection');
         }
 
         if (userData?.is_banned) {

@@ -22,7 +22,7 @@ const styles = StyleSheet.create({
 
 // Root navigation layout with ban check
 function RootLayoutNav() {
-  const { banStatus, isChecking } = useBanCheck();
+  const { banStatus, isChecking, refreshBanStatus } = useBanCheck();
 
   useEffect(() => {
     logger.log('🚨 BAN STATUS UPDATE:', {
@@ -50,6 +50,7 @@ function RootLayoutNav() {
           visible={true}
           userId={banStatus.userId || ''}
           username={banStatus.username || undefined}
+          onRefresh={refreshBanStatus}
         />
       </View>
     );

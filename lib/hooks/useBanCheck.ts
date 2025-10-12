@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { Alert } from 'react-native';
 import { supabase } from '../supabase';
 import { logger } from '../utils/logger';
 
@@ -16,6 +15,7 @@ export function useBanCheck() {
     username: null,
   });
   const [isChecking, setIsChecking] = useState(true);
+  const [manualRefresh, setManualRefresh] = useState(0); // Trigger manual refresh
 
   useEffect(() => {
     let subscription: any;
@@ -40,12 +40,20 @@ export function useBanCheck() {
           .from('users')
           .select('is_banned, username')
           .eq('id', user.id)
-          .single();
+          .maybeSingle();
 
         if (error) {
           logger.error('Error checking ban status:', error);
           setIsChecking(false);
           return null;
+        }
+
+        // If user doesn't exist yet (brand new signup), treat as not banned
+        if (!userData) {
+          logger.log('User profile not found yet (new signup), treating as not banned');
+          setBanStatus({ isBanned: false, userId: user.id, username: null });
+          setIsChecking(false);
+          return user.id;
         }
 
         if (userData) {
@@ -55,7 +63,7 @@ export function useBanCheck() {
             username: userData.username,
           });
 
-          // If user is banned, sign them out immediately
+          // If user is banned, show ban notification
           if (userData.is_banned) {
             logger.log('User is banned, showing ban notification');
           }
@@ -98,16 +106,8 @@ export function useBanCheck() {
             if (newData.is_banned) {
               logger.log('🚫 REALTIME: User was just banned!');
 
-              // Sign out user immediately
-              await supabase.auth.signOut();
-
-              // Show alert
-              Alert.alert(
-                'Account Banned',
-                'Your account has been banned from using Blipss.',
-                [{ text: 'OK' }]
-              );
-
+              // Set ban status to show modal
+              // Keep user logged in so they stay on ban modal and can't create new accounts
               setBanStatus({
                 isBanned: true,
                 userId: userId,
@@ -175,7 +175,13 @@ export function useBanCheck() {
         authListener.subscription.unsubscribe();
       }
     };
-  }, []);
+  }, [manualRefresh]); // Re-run when manual refresh is triggered
 
-  return { banStatus, isChecking };
+  // Manual refresh function for "Refresh Status" button
+  const refreshBanStatus = () => {
+    logger.log('🔄 Manual refresh triggered');
+    setManualRefresh(prev => prev + 1);
+  };
+
+  return { banStatus, isChecking, refreshBanStatus };
 }

@@ -19,6 +19,7 @@ interface BanNotificationModalProps {
   onDismiss?: () => void;
   userId: string;
   username?: string;
+  onRefresh?: () => void;
 }
 
 export default function BanNotificationModal({
@@ -26,6 +27,7 @@ export default function BanNotificationModal({
   onDismiss,
   userId,
   username,
+  onRefresh,
 }: BanNotificationModalProps) {
   const [showAppealForm, setShowAppealForm] = useState(false);
   const [appealReason, setAppealReason] = useState('');
@@ -172,24 +174,13 @@ export default function BanNotificationModal({
     }
   };
 
-  const handleSignOut = async () => {
-    try {
-      await supabase.auth.signOut();
-      if (onDismiss) {
-        onDismiss();
-      }
-    } catch (error) {
-      logger.error('Error signing out:', error);
-    }
-  };
-
   return (
     <Modal
       visible={visible}
       transparent
       animationType="fade"
       onRequestClose={() => {
-        // Modal cannot be dismissed - user must sign out
+        // Modal cannot be dismissed - user is locked out until unbanned
       }}
     >
       <View style={styles.overlay}>
@@ -235,9 +226,16 @@ export default function BanNotificationModal({
                     <Text style={styles.secondaryButtonText}>Contact Us</Text>
                   </TouchableOpacity>
 
-                  <TouchableOpacity style={styles.signOutButton} onPress={handleSignOut}>
-                    <Text style={styles.signOutButtonText}>Sign Out</Text>
-                  </TouchableOpacity>
+                  {onRefresh && (
+                    <TouchableOpacity
+                      style={[styles.secondaryButton, { borderColor: '#4A90E2' }]}
+                      onPress={onRefresh}
+                    >
+                      <Text style={[styles.secondaryButtonText, { color: '#4A90E2' }]}>
+                        Refresh Status
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
 
                 <Text style={styles.footer}>
@@ -411,16 +409,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: '#FFD700',
-  },
-  signOutButton: {
-    backgroundColor: 'transparent',
-    borderRadius: 12,
-    padding: 16,
-    alignItems: 'center',
-  },
-  signOutButtonText: {
-    fontSize: 14,
-    color: '#999',
   },
   buttonDisabled: {
     opacity: 0.5,
