@@ -691,6 +691,44 @@ export default function MapScreen() {
     setupSubscriptions();
   }, [user]);
 
+  // Subscribe to real-time updates for message count
+  useEffect(() => {
+    if (!user) return;
+
+    // Subscribe to messages and conversations for real-time unread count updates
+    const messagesChannel = supabase
+      .channel('messages_updates')
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'messages',
+        },
+        () => {
+          // Reload unread count when any message is inserted or updated
+          loadUnreadCount();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'conversations',
+        },
+        () => {
+          // Reload when conversations are created or updated
+          loadUnreadCount();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      messagesChannel.unsubscribe();
+    };
+  }, [user]);
+
   // Subscribe to real-time blip changes (for scheduled blips becoming active)
   useEffect(() => {
     if (!location) return;
