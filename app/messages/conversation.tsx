@@ -1,0 +1,376 @@
+import React, { useEffect, useState, useRef } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  FlatList,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  Image,
+  ActivityIndicator,
+} from 'react-native';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useAuth } from '../../lib/contexts/AuthContext';
+import {
+  getConversationMessages,
+  sendMessage,
+  markMessagesAsRead,
+  subscribeToMessages,
+  Message,
+} from '../../lib/services/messages';
+import { logger } from '@/lib/utils/logger';
+import { EmptyState } from '@/components/EmptyState';
+
+export default function ConversationScreen() {
+  const router = useRouter();
+  const { user } = useAuth();
+  const params = useLocalSearchParams<{
+    conversationId: string;
+    userId: string;
+    username: string;
+  }>();
+
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [inputText, setInputText] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSending, setIsSending] = useState(false);
+  const flatListRef = useRef<FlatList>(null);
+
+  useEffect(() => {
+    loadMessages();
+    markAsRead();
+  }, []);
+
+  // Set up real-time subscription
+  useEffect(() => {
+    if (!params.conversationId) return;
+
+    const subscription = subscribeToMessages(params.conversationId, (newMessage) => {
+      setMessages((prev) => [...prev, newMessage]);
+      markAsRead();
+      // Scroll to bottom when new message arrives
+      setTimeout(() => {
+        flatListRef.current?.scrollToEnd({ animated: true });
+      }, 100);
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [params.conversationId]);
+
+  const loadMessages = async () => {
+    try {
+      setIsLoading(true);
+      const msgs = await getConversationMessages(params.conversationId);
+      setMessages(msgs);
+      // Scroll to bottom after loading
+      setTimeout(() => {
+        flatListRef.current?.scrollToEnd({ animated: false });
+      }, 100);
+    } catch (error) {
+      logger.error('Error loading messages:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const markAsRead = async () => {
+    await markMessagesAsRead(params.conversationId);
+  };
+
+  const handleSend = async () => {
+    if (!inputText.trim() || isSending) return;
+
+    const messageContent = inputText.trim();
+    setInputText('');
+    setIsSending(true);
+
+    try {
+      const newMessage = await sendMessage(params.conversationId, messageContent);
+      if (newMessage) {
+        setMessages((prev) => [...prev, newMessage]);
+        // Scroll to bottom after sending
+        setTimeout(() => {
+          flatListRef.current?.scrollToEnd({ animated: true });
+        }, 100);
+      }
+    } catch (error) {
+      logger.error('Error sending message:', error);
+      // Restore input on error
+      setInputText(messageContent);
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const getTimeDisplay = (dateString: string) => {
+    const date = new Date(dateString);
+    const now = new Date();
+    const diffMs = now.getTime() - date.getTime();
+    const diffMins = Math.floor(diffMs / 60000);
+    const diffHours = Math.floor(diffMins / 60);
+
+    if (diffMins < 1) return 'Just now';
+    if (diffMins < 60) return `${diffMins}m ago`;
+    if (diffHours < 24) return `${diffHours}h ago`;
+
+    // Show time for today's messages
+    if (date.toDateString() === now.toDateString()) {
+      return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+
+    // Show date for older messages
+    return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  };
+
+  const renderMessage = ({ item, index }: { item: Message; index: number }) => {
+    const isOwnMessage = item.sender_id === user?.id;
+    const showTimestamp =
+      index === messages.length - 1 ||
+      new Date(messages[index + 1]?.created_at).getTime() -
+        new Date(item.created_at).getTime() >
+        300000; // 5 minutes
+
+    return (
+      <View style={styles.messageContainer}>
+        <View
+          style={[
+            styles.messageBubble,
+            isOwnMessage ? styles.ownMessageBubble : styles.otherMessageBubble,
+          ]}
+        >
+          <Text
+            style={[
+              styles.messageText,
+              isOwnMessage ? styles.ownMessageText : styles.otherMessageText,
+            ]}
+          >
+            {item.content}
+          </Text>
+        </View>
+        {showTimestamp && (
+          <Text
+            style={[
+              styles.timestamp,
+              isOwnMessage ? styles.ownTimestamp : styles.otherTimestamp,
+            ]}
+          >
+            {getTimeDisplay(item.created_at)}
+          </Text>
+        )}
+      </View>
+    );
+  };
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.container}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+    >
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
+          <Text style={styles.backIcon}>←</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={styles.headerCenter}
+          onPress={() =>
+            router.push({
+              pathname: '/profile/[userId]',
+              params: { userId: params.userId },
+            })
+          }
+        >
+          <Text style={styles.headerTitle}>{params.username}</Text>
+        </TouchableOpacity>
+        <View style={styles.placeholder} />
+      </View>
+
+      {/* Messages List */}
+      {isLoading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#FF6B9D" />
+        </View>
+      ) : (
+        <FlatList
+          ref={flatListRef}
+          data={messages}
+          renderItem={renderMessage}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.messagesContent}
+          ListEmptyComponent={
+            <EmptyState
+              icon="👋"
+              title="Start the conversation"
+              description={`Say hi to ${params.username}!`}
+              style={styles.emptyStateContainer}
+            />
+          }
+          onContentSizeChange={() => {
+            // Auto-scroll to bottom when content size changes
+            if (messages.length > 0) {
+              flatListRef.current?.scrollToEnd({ animated: true });
+            }
+          }}
+        />
+      )}
+
+      {/* Input Bar */}
+      <View style={styles.inputContainer}>
+        <TextInput
+          style={styles.input}
+          placeholder={`Message ${params.username}...`}
+          placeholderTextColor="#999"
+          value={inputText}
+          onChangeText={setInputText}
+          multiline
+          maxLength={1000}
+        />
+        <TouchableOpacity
+          style={[styles.sendButton, (!inputText.trim() || isSending) && styles.sendButtonDisabled]}
+          onPress={handleSend}
+          disabled={!inputText.trim() || isSending}
+        >
+          {isSending ? (
+            <ActivityIndicator size="small" color="#fff" />
+          ) : (
+            <Text style={styles.sendButtonText}>Send</Text>
+          )}
+        </TouchableOpacity>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F5F5F5',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 50,
+    paddingBottom: 12,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E0E0E0',
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+  },
+  backIcon: {
+    fontSize: 24,
+    color: '#333',
+  },
+  headerCenter: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#333',
+  },
+  placeholder: {
+    width: 40,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  messagesContent: {
+    padding: 16,
+    flexGrow: 1,
+  },
+  messageContainer: {
+    marginBottom: 12,
+  },
+  messageBubble: {
+    maxWidth: '75%',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+  },
+  ownMessageBubble: {
+    alignSelf: 'flex-end',
+    backgroundColor: '#FF6B9D',
+  },
+  otherMessageBubble: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#fff',
+  },
+  messageText: {
+    fontSize: 15,
+    lineHeight: 20,
+  },
+  ownMessageText: {
+    color: '#fff',
+  },
+  otherMessageText: {
+    color: '#333',
+  },
+  timestamp: {
+    fontSize: 11,
+    color: '#999',
+    marginTop: 4,
+  },
+  ownTimestamp: {
+    alignSelf: 'flex-end',
+    marginRight: 8,
+  },
+  otherTimestamp: {
+    alignSelf: 'flex-start',
+    marginLeft: 8,
+  },
+  inputContainer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#fff',
+    borderTopWidth: 1,
+    borderTopColor: '#E0E0E0',
+  },
+  input: {
+    flex: 1,
+    backgroundColor: '#F5F5F5',
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 10,
+    fontSize: 15,
+    maxHeight: 100,
+    marginRight: 8,
+  },
+  sendButton: {
+    backgroundColor: '#FF6B9D',
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    minWidth: 70,
+  },
+  sendButtonDisabled: {
+    backgroundColor: '#FFB3CC',
+  },
+  sendButtonText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  emptyStateContainer: {
+    flex: 1,
+    minHeight: 300,
+  },
+});

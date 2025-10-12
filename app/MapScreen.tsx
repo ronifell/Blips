@@ -1378,7 +1378,7 @@ export default function MapScreen() {
         </View>
         <TouchableOpacity
           style={styles.iconButton}
-          onPress={() => router.push('/chats')}
+          onPress={() => router.push('/tabs/messages')}
         >
           <View style={styles.iconCircle}>
             <Ionicons name="chatbubble-outline" size={20} color="#333" />

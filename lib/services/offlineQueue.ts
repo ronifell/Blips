@@ -197,7 +197,7 @@ class OfflineQueueService {
    */
   private async processCreateMessage(data: any): Promise<void> {
     const { sendMessage } = await import('./messages');
-    await sendMessage(data.conversationId, data.senderId, data.content);
+    await sendMessage(data.conversationId, data.content);
   }
 
   /**

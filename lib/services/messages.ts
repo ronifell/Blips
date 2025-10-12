@@ -1,75 +1,122 @@
 import { supabase } from '../supabase';
 import { logger } from '../utils/logger';
 
+export interface Conversation {
+  id: string;
+  participant1_id: string;
+  participant2_id: string;
+  is_accepted: boolean;
+  last_message_at: string;
+  created_at: string;
+  updated_at: string;
+  // Joined data
+  other_user?: {
+    id: string;
+    username: string;
+    avatar_url: string | null;
+    is_verified?: boolean;
+  };
+  last_message?: {
+    content: string;
+    sender_id: string;
+    created_at: string;
+  };
+  unread_count?: number;
+}
+
 export interface Message {
   id: string;
   conversation_id: string;
   sender_id: string;
   content: string;
-  created_at: string;
   is_read: boolean;
-  read_at: string | null;
-}
-
-export interface Conversation {
-  id: string;
   created_at: string;
   updated_at: string;
-  other_user: {
-    id: string;
+  // Joined data
+  sender?: {
     username: string;
     avatar_url: string | null;
+    is_verified?: boolean;
   };
-  last_message: Message | null;
-  unread_count: number;
+}
+
+/**
+ * Check if two users are friends
+ */
+async function areUsersFriends(userId1: string, userId2: string): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from('friendships')
+      .select('id')
+      .or(
+        `and(user_id.eq.${userId1},friend_id.eq.${userId2}),and(user_id.eq.${userId2},friend_id.eq.${userId1})`
+      )
+      .maybeSingle();
+
+    if (error) {
+      logger.error('Error checking friendship:', error);
+      return false;
+    }
+
+    return !!data;
+  } catch (error) {
+    logger.error('Error in areUsersFriends:', error);
+    return false;
+  }
 }
 
 /**
  * Get or create a conversation between two users
+ * Ensures participant1_id < participant2_id for consistency
  */
-export async function getOrCreateConversation(userId1: string, userId2: string): Promise<string | null> {
+export async function getOrCreateConversation(otherUserId: string): Promise<Conversation | null> {
   try {
-    // Check if conversation already exists
-    const { data: existingConv, error: searchError } = await supabase
-      .rpc('find_conversation_between_users', {
-        user1: userId1,
-        user2: userId2
-      });
+    const { data: { user } } = await supabase.auth.getUser();
 
-    if (searchError) {
-      logger.error('Error searching for conversation:', searchError);
+    if (!user) {
+      throw new Error('User not authenticated');
     }
 
-    if (existingConv && existingConv.length > 0) {
-      return existingConv[0].conversation_id;
-    }
+    // Ensure participant IDs are ordered correctly
+    const [participant1, participant2] = [user.id, otherUserId].sort();
 
-    // Create new conversation
-    const { data: newConv, error: convError } = await supabase
+    // Try to find existing conversation
+    let { data: conversation, error } = await supabase
       .from('conversations')
-      .insert({})
-      .select()
+      .select('*')
+      .eq('participant1_id', participant1)
+      .eq('participant2_id', participant2)
       .single();
 
-    if (convError || !newConv) {
-      logger.error('Error creating conversation:', convError);
-      return null;
+    if (error && error.code !== 'PGRST116') { // PGRST116 = not found
+      logger.error('Error fetching conversation:', error);
+      throw error;
     }
 
-    // Add both participants
-    const { error: participantsError } = await supabase
-      .from('conversation_participants')
-      .insert([
-        { conversation_id: newConv.id, user_id: userId1 },
-        { conversation_id: newConv.id, user_id: userId2 },
-      ]);
+    // If conversation doesn't exist, create it
+    if (!conversation) {
+      // Check if users are friends
+      const areFriends = await areUsersFriends(user.id, otherUserId);
 
-    if (participantsError) {
-      logger.error('Error adding participants:', participantsError);
-      return null;
+      const { data: newConversation, error: createError } = await supabase
+        .from('conversations')
+        .insert({
+          participant1_id: participant1,
+          participant2_id: participant2,
+          is_accepted: areFriends, // Auto-accept if friends
+        })
+        .select()
+        .single();
+
+      if (createError) {
+        logger.error('Error creating conversation:', createError);
+        throw createError;
+      }
+
+      conversation = newConversation;
     }
 
-    return newConv.id;
+    return conversation as Conversation;
   } catch (error) {
     logger.error('Error in getOrCreateConversation:', error);
     return null;
@@ -79,24 +126,39 @@ export async function getOrCreateConversation(userId1: string, userId2: string):
 /**
  * Send a message in a conversation
  */
-export async function sendMessage(conversationId: string, senderId: string, content: string): Promise<Message | null> {
+export async function sendMessage(
+  conversationId: string,
+  content: string
+): Promise<Message | null> {
   try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      throw new Error('User not authenticated');
+    }
+
     const { data, error } = await supabase
       .from('messages')
       .insert({
         conversation_id: conversationId,
-        sender_id: senderId,
+        sender_id: user.id,
         content: content.trim(),
       })
-      .select()
+      .select(`
+        *,
+        sender:users!messages_sender_id_fkey (
+          username,
+          avatar_url
+        )
+      `)
       .single();
 
     if (error) {
       logger.error('Error sending message:', error);
-      return null;
+      throw error;
     }
 
-    return data;
+    return data as Message;
   } catch (error) {
     logger.error('Error in sendMessage:', error);
     return null;
@@ -104,75 +166,132 @@ export async function sendMessage(conversationId: string, senderId: string, cont
 }
 
 /**
- * Get messages for a conversation
+ * Get all conversations for the current user
+ * Separated into accepted conversations and message requests
  */
-export async function getMessages(conversationId: string, limit: number = 50): Promise<Message[]> {
+export async function getUserConversations(): Promise<{
+  conversations: Conversation[];
+  requests: Conversation[];
+}> {
   try {
-    const { data, error } = await supabase
-      .from('messages')
-      .select('*')
-      .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: false })
-      .limit(limit);
+    const { data: { user } } = await supabase.auth.getUser();
 
-    if (error) {
-      logger.error('Error fetching messages:', error);
-      return [];
+    if (!user) {
+      throw new Error('User not authenticated');
     }
 
-    return data || [];
+    // Fetch all conversations where user is a participant
+    const { data: conversations, error } = await supabase
+      .from('conversations')
+      .select('*')
+      .or(`participant1_id.eq.${user.id},participant2_id.eq.${user.id}`)
+      .order('last_message_at', { ascending: false });
+
+    if (error) {
+      logger.error('Error fetching conversations:', error);
+      throw error;
+    }
+
+    if (!conversations) {
+      return { conversations: [], requests: [] };
+    }
+
+    // Enrich with other user info and last message
+    const enrichedConversations = await Promise.all(
+      conversations.map(async (conv) => {
+        // Determine who the other user is
+        const otherUserId = conv.participant1_id === user.id
+          ? conv.participant2_id
+          : conv.participant1_id;
+
+        // Fetch other user info
+        const { data: otherUser } = await supabase
+          .from('users')
+          .select('id, username, avatar_url')
+          .eq('id', otherUserId)
+          .single();
+
+        // Fetch last message
+        const { data: lastMessage } = await supabase
+          .from('messages')
+          .select('content, sender_id, created_at')
+          .eq('conversation_id', conv.id)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        // Count unread messages
+        const { count: unreadCount } = await supabase
+          .from('messages')
+          .select('*', { count: 'exact', head: true })
+          .eq('conversation_id', conv.id)
+          .eq('is_read', false)
+          .neq('sender_id', user.id); // Don't count own messages
+
+        return {
+          ...conv,
+          other_user: otherUser || undefined,
+          last_message: lastMessage || undefined,
+          unread_count: unreadCount || 0,
+        };
+      })
+    );
+
+    // Separate into accepted conversations and requests
+    const accepted = enrichedConversations.filter((conv) => conv.is_accepted);
+    const requests = enrichedConversations.filter((conv) => !conv.is_accepted);
+
+    // For requests, only show those where the OTHER user sent the first message
+    const filteredRequests = await Promise.all(
+      requests.map(async (conv) => {
+        const { data: firstMessage } = await supabase
+          .from('messages')
+          .select('sender_id')
+          .eq('conversation_id', conv.id)
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .single();
+
+        // Only include if first message was from the other user
+        return firstMessage && firstMessage.sender_id !== user.id ? conv : null;
+      })
+    );
+
+    return {
+      conversations: accepted as Conversation[],
+      requests: filteredRequests.filter((r) => r !== null) as Conversation[],
+    };
   } catch (error) {
-    logger.error('Error in getMessages:', error);
-    return [];
+    logger.error('Error in getUserConversations:', error);
+    return { conversations: [], requests: [] };
   }
 }
 
 /**
- * Get all conversations for a user
- * OPTIMIZED: Uses a single RPC call instead of N+1 queries
+ * Get all messages in a conversation
  */
-export async function getUserConversations(userId: string): Promise<Conversation[]> {
+export async function getConversationMessages(conversationId: string): Promise<Message[]> {
   try {
-    // Use optimized RPC function that performs all joins in a single query
-    const { data, error } = await supabase
-      .rpc('get_user_conversations_optimized', {
-        p_user_id: userId
-      });
+    const { data: messages, error } = await supabase
+      .from('messages')
+      .select(`
+        *,
+        sender:users!messages_sender_id_fkey (
+          username,
+          avatar_url
+        )
+      `)
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: true });
 
     if (error) {
-      logger.error('Error fetching conversations:', error);
-      return [];
+      logger.error('Error fetching messages:', error);
+      throw error;
     }
 
-    if (!data || data.length === 0) {
-      return [];
-    }
-
-    // Transform RPC result to match expected Conversation interface
-    const conversations: Conversation[] = data.map((row: any) => ({
-      id: row.conversation_id,
-      created_at: row.conversation_created_at,
-      updated_at: row.conversation_updated_at,
-      other_user: {
-        id: row.other_user_id || '',
-        username: row.other_user_username || 'Unknown',
-        avatar_url: row.other_user_avatar_url,
-      },
-      last_message: row.last_message_id ? {
-        id: row.last_message_id,
-        conversation_id: row.conversation_id,
-        sender_id: row.last_message_sender_id,
-        content: row.last_message_content,
-        created_at: row.last_message_created_at,
-        is_read: row.last_message_is_read,
-        read_at: row.last_message_read_at,
-      } : null,
-      unread_count: Number(row.unread_count) || 0,
-    }));
-
-    return conversations;
+    return (messages || []) as Message[];
   } catch (error) {
-    logger.error('Error in getUserConversations:', error);
+    logger.error('Error in getConversationMessages:', error);
     return [];
   }
 }
@@ -180,16 +299,139 @@ export async function getUserConversations(userId: string): Promise<Conversation
 /**
  * Mark messages as read
  */
-export async function markMessagesAsRead(conversationId: string, userId: string): Promise<void> {
+export async function markMessagesAsRead(conversationId: string): Promise<boolean> {
   try {
-    await supabase
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      throw new Error('User not authenticated');
+    }
+
+    const { error } = await supabase
       .from('messages')
-      .update({ is_read: true, read_at: new Date().toISOString() })
+      .update({ is_read: true })
       .eq('conversation_id', conversationId)
-      .eq('is_read', false)
-      .neq('sender_id', userId);
+      .neq('sender_id', user.id) // Only mark others' messages as read
+      .eq('is_read', false);
+
+    if (error) {
+      logger.error('Error marking messages as read:', error);
+      throw error;
+    }
+
+    return true;
   } catch (error) {
-    logger.error('Error marking messages as read:', error);
+    logger.error('Error in markMessagesAsRead:', error);
+    return false;
+  }
+}
+
+/**
+ * Accept a message request
+ */
+export async function acceptMessageRequest(conversationId: string): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('conversations')
+      .update({ is_accepted: true })
+      .eq('id', conversationId);
+
+    if (error) {
+      logger.error('Error accepting message request:', error);
+      throw error;
+    }
+
+    return true;
+  } catch (error) {
+    logger.error('Error in acceptMessageRequest:', error);
+    return false;
+  }
+}
+
+/**
+ * Decline a message request (delete the conversation)
+ */
+export async function declineMessageRequest(conversationId: string): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('conversations')
+      .delete()
+      .eq('id', conversationId);
+
+    if (error) {
+      logger.error('Error declining message request:', error);
+      throw error;
+    }
+
+    return true;
+  } catch (error) {
+    logger.error('Error in declineMessageRequest:', error);
+    return false;
+  }
+}
+
+/**
+ * Delete a conversation
+ */
+export async function deleteConversation(conversationId: string): Promise<boolean> {
+  try {
+    const { error } = await supabase
+      .from('conversations')
+      .delete()
+      .eq('id', conversationId);
+
+    if (error) {
+      logger.error('Error deleting conversation:', error);
+      throw error;
+    }
+
+    return true;
+  } catch (error) {
+    logger.error('Error in deleteConversation:', error);
+    return false;
+  }
+}
+
+/**
+ * Get total unread message count
+ */
+export async function getTotalUnreadCount(): Promise<number> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      return 0;
+    }
+
+    // Get all conversations for the user
+    const { data: conversations } = await supabase
+      .from('conversations')
+      .select('id')
+      .or(`participant1_id.eq.${user.id},participant2_id.eq.${user.id}`)
+      .eq('is_accepted', true); // Only count accepted conversations
+
+    if (!conversations) {
+      return 0;
+    }
+
+    // Count unread messages across all conversations
+    const conversationIds = conversations.map((c) => c.id);
+
+    if (conversationIds.length === 0) {
+      return 0;
+    }
+
+    const { count } = await supabase
+      .from('messages')
+      .select('*', { count: 'exact', head: true })
+      .in('conversation_id', conversationIds)
+      .eq('is_read', false)
+      .neq('sender_id', user.id);
+
+    return count || 0;
+  } catch (error) {
+    logger.error('Error in getTotalUnreadCount:', error);
+    return 0;
   }
 }
 
@@ -218,26 +460,26 @@ export function subscribeToMessages(
 }
 
 /**
- * Subscribe to message read status updates
+ * Subscribe to conversation updates (for message requests)
  */
-export function subscribeToReadReceipts(
-  conversationId: string,
-  onMessageRead: (message: Message) => void
+export function subscribeToConversations(
+  userId: string,
+  onConversationUpdate: (conversation: Conversation) => void
 ) {
   return supabase
-    .channel(`read_receipts:${conversationId}`)
+    .channel(`conversations:${userId}`)
     .on(
       'postgres_changes',
       {
-        event: 'UPDATE',
+        event: '*',
         schema: 'public',
-        table: 'messages',
-        filter: `conversation_id=eq.${conversationId}`,
+        table: 'conversations',
       },
       (payload) => {
-        // Only trigger if is_read changed to true
-        if ((payload.new as Message).is_read) {
-          onMessageRead(payload.new as Message);
+        const conv = payload.new as Conversation;
+        // Only notify if user is a participant
+        if (conv.participant1_id === userId || conv.participant2_id === userId) {
+          onConversationUpdate(conv);
         }
       }
     )
