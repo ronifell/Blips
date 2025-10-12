@@ -442,6 +442,7 @@ export default function MapScreen() {
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [clusterSortBy, setClusterSortBy] = useState<'likes' | 'newest' | 'oldest' | 'views'>('likes');
   const mapRegionDebounceRef = useRef<NodeJS.Timeout | null>(null);
+  const isInitialLoadRef = useRef(true);
 
   // Log auth state on mount
   useEffect(() => {
@@ -608,12 +609,17 @@ export default function MapScreen() {
   useFocusEffect(
     React.useCallback(() => {
       logger.log('🔄 Map screen focused');
-      if (location) {
-        fetchNearbyBlips(location.latitude, location.longitude);
 
-        // Auto-recenter disabled - user can freely explore the map
-        // Only recenter when they press the home button
+      // Skip fetch on initial load (already fetched in main useEffect)
+      if (isInitialLoadRef.current) {
+        logger.log('🔄 Skipping fetch on initial load');
+        isInitialLoadRef.current = false;
+      } else if (location) {
+        // Only fetch when returning to the screen, not on initial load
+        logger.log('🔄 Refetching blips on screen focus');
+        fetchNearbyBlips(location.latitude, location.longitude);
       }
+
       // Reset zoom state when returning to map
       logger.log('🔄 Resetting isZoomedIn to false');
       setIsZoomedIn(false);
