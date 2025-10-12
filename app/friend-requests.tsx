@@ -159,7 +159,15 @@ export default function FriendRequestsScreen() {
         ) : (
           friendRequests.map((request) => (
             <View key={request.id} style={styles.requestCard}>
-              <View style={styles.requestLeft}>
+              <TouchableOpacity
+                style={styles.requestLeft}
+                onPress={() => {
+                  router.push({
+                    pathname: '/profile/[userId]',
+                    params: { userId: request.sender_id },
+                  });
+                }}
+              >
                 <View style={styles.avatar}>
                   {request.sender.avatar_url ? (
                     <Image
@@ -176,7 +184,7 @@ export default function FriendRequestsScreen() {
                   <Text style={styles.username}>{request.sender.username}</Text>
                   <Text style={styles.timeAgo}>{getTimeAgo(request.created_at)}</Text>
                 </View>
-              </View>
+              </TouchableOpacity>
 
               <View style={styles.actionButtons}>
                 <TouchableOpacity
