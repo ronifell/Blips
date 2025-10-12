@@ -461,3 +461,26 @@ export async function canCommentRemotely(blipId: string, userId: string): Promis
     return false;
   }
 }
+
+/**
+ * Get the count of top-level comments on a blip (excluding replies)
+ */
+export async function getBlipCommentCount(blipId: string): Promise<number> {
+  try {
+    const { count, error } = await supabase
+      .from('blip_comments')
+      .select('*', { count: 'exact', head: true })
+      .eq('blip_id', blipId)
+      .is('parent_comment_id', null);
+
+    if (error) {
+      logger.error('Error fetching comment count:', error);
+      return 0;
+    }
+
+    return count || 0;
+  } catch (error) {
+    logger.error('Error in getBlipCommentCount:', error);
+    return 0;
+  }
+}

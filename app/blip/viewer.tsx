@@ -10,6 +10,8 @@ import * as Haptics from 'expo-haptics';
 import { Picker } from '@react-native-picker/picker';
 import { logger } from '@/lib/utils/logger';
 import { generateSignedUrl, extractFilePath } from '../../lib/services/storage';
+import CommentsBottomSheet from '../../components/CommentsBottomSheet';
+import { getBlipCommentCount } from '../../lib/services/comments';
 
 export default function BlipViewer() {
   const router = useRouter();
@@ -39,6 +41,8 @@ export default function BlipViewer() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [signedVideoUrl, setSignedVideoUrl] = useState<string | null>(null);
+  const [showComments, setShowComments] = useState(false);
+  const [commentCount, setCommentCount] = useState(0);
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;
@@ -130,6 +134,7 @@ export default function BlipViewer() {
         if (blipId && !hasViewedBlip) {
           incrementBlipViews(blipId);
           await loadLikeData();
+          await loadCommentCount();
           setHasViewedBlip(true);
         }
 
@@ -224,6 +229,11 @@ export default function BlipViewer() {
     const { count, isLiked: liked } = await getBlipLikes(blipId);
     setLikeCount(count);
     setIsLiked(liked);
+  };
+
+  const loadCommentCount = async () => {
+    const count = await getBlipCommentCount(blipId);
+    setCommentCount(count);
   };
 
   const loadUserAvatar = async () => {
@@ -576,13 +586,28 @@ export default function BlipViewer() {
         <View style={styles.rightActions}>
           {/* Like button */}
           <TouchableOpacity style={styles.actionButton} onPress={handleLike}>
-            <Text style={styles.actionIcon}>{isLiked ? '❤️' : '🤍'}</Text>
+            <View style={styles.actionIconContainer}>
+              <Text style={styles.actionIcon}>{isLiked ? '❤️' : '🤍'}</Text>
+            </View>
             <Text style={styles.actionCount}>{likeCount}</Text>
+          </TouchableOpacity>
+
+          {/* Comment button */}
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => setShowComments(true)}
+          >
+            <View style={styles.actionIconContainer}>
+              <Text style={styles.actionIcon}>💬</Text>
+            </View>
+            <Text style={styles.actionCount}>{commentCount}</Text>
           </TouchableOpacity>
 
           {/* View count */}
           <View style={styles.actionButton}>
-            <Text style={styles.actionIcon}>👁️</Text>
+            <View style={styles.actionIconContainer}>
+              <Text style={styles.actionIcon}>👀</Text>
+            </View>
             <Text style={styles.actionCount}>{params.viewCount || 0}</Text>
           </View>
         </View>
@@ -675,6 +700,19 @@ export default function BlipViewer() {
           </TouchableOpacity>
         </KeyboardAvoidingView>
       </Modal>
+
+      {/* Comments Bottom Sheet */}
+      <CommentsBottomSheet
+        visible={showComments}
+        onClose={() => {
+          setShowComments(false);
+          loadCommentCount(); // Reload count when closing
+        }}
+        blipId={blipId}
+        blipOwnerId={userId}
+        blipLatitude={blipLatitude}
+        blipLongitude={blipLongitude}
+      />
     </View>
   );
 }
@@ -833,18 +871,25 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
+  },
+  actionIconContainer: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
   },
   actionIcon: {
-    fontSize: 32,
-    textShadowColor: 'rgba(0, 0, 0, 0.75)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
+    fontSize: 28,
   },
   actionCount: {
     color: '#fff',
-    fontSize: 14,
-    fontWeight: 'bold',
+    fontSize: 13,
+    fontWeight: '700',
     textShadowColor: 'rgba(0, 0, 0, 0.75)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
