@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { View, StyleSheet, TouchableOpacity, Text, Alert, ActivityIndicator, TextInput, ScrollView, Image, Dimensions, Keyboard, FlatList, Modal, Animated } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Text, Alert, ActivityIndicator, TextInput, ScrollView, Dimensions, Keyboard, FlatList, Modal, Animated, Image as RNImage } from 'react-native';
+import { Image } from 'expo-image';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
@@ -164,6 +165,7 @@ const ClusterMarker = React.memo(({ count, blips }: { count: number; blips: Blip
                 <Image
                   source={{ uri: avatar.avatarUrl }}
                   style={[styles.miniAvatarImage, { width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2 }]}
+                  cachePolicy="memory-disk"
                 />
               ) : (
                 <View style={[styles.miniAvatarPlaceholder, { width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2 }]}>
@@ -250,8 +252,9 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, borderC
             <ActivityIndicator size="small" color="#FF6B9D" />
           ) : avatarUrl ? (
             <Image
-              source={{ uri: avatarUrl, cache: 'reload' }}
+              source={{ uri: avatarUrl }}
               style={styles.avatarImage}
+              cachePolicy="memory-disk"
             />
           ) : (
             <Text style={styles.avatarText}>
@@ -306,8 +309,9 @@ function ClusterBlipItem({ blip, onPress, likeCount }: { blip: BlipWithDistance;
       <View style={styles.clusterBlipAvatarContainer}>
         {userData?.avatar_url ? (
           <Image
-            source={{ uri: userData.avatar_url, cache: 'reload' }}
+            source={{ uri: userData.avatar_url }}
             style={styles.clusterBlipAvatarImage}
+            cachePolicy="memory-disk"
           />
         ) : (
           <View style={styles.clusterBlipAvatarPlaceholder}>
@@ -1585,8 +1589,9 @@ export default function MapScreen() {
               {userAvatar ? (
                 <Image
                   key={userAvatar}
-                  source={{ uri: userAvatar, cache: 'reload' }}
+                  source={{ uri: userAvatar }}
                   style={styles.profileAvatar}
+                  cachePolicy="memory-disk"
                 />
               ) : (
                 <View style={styles.profileAvatarPlaceholder}>
@@ -1632,7 +1637,7 @@ export default function MapScreen() {
         accessibilityRole="button"
         accessibilityHint={isZoomedIn ? "Opens camera to record a video blip" : "Zooms to your location to drop a blip"}
       >
-        <Image
+        <RNImage
           source={require('../assets/blip-icon.png')}
           style={[styles.dropIcon, isZoomedIn && styles.dropIconLarge]}
           resizeMode="contain"
