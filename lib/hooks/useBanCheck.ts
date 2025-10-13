@@ -14,7 +14,7 @@ export function useBanCheck() {
     userId: null,
     username: null,
   });
-  const [isChecking, setIsChecking] = useState(true);
+  const [isChecking, setIsChecking] = useState(false);
   const [manualRefresh, setManualRefresh] = useState(0); // Trigger manual refresh
 
   useEffect(() => {
