@@ -542,8 +542,8 @@ export default function MapScreen() {
         locationSubscription = await Location.watchPositionAsync(
           {
             accuracy: Location.Accuracy.Balanced,
-            timeInterval: 10000, // Update every 10 seconds for better battery life
-            distanceInterval: 50, // Or when user moves 50 meters
+            timeInterval: 30000, // Update every 30 seconds for better battery life (was 10s)
+            distanceInterval: 100, // Or when user moves 100 meters (was 50m)
           },
           (newPosition) => {
             const updatedLocation = {

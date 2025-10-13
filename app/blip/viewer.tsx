@@ -145,9 +145,9 @@ export default function BlipViewer() {
         if (!isOwnBlip && !isAdmin) {
           locationSubscription = await Location.watchPositionAsync(
             {
-              accuracy: Location.Accuracy.Balanced, // Changed from High for battery efficiency
-              timeInterval: 5000, // Changed from 1000ms (1s) to 5000ms (5s) to reduce battery drain
-              distanceInterval: 10, // Changed from 5 to 10 meters
+              accuracy: Location.Accuracy.Low, // Low accuracy sufficient for 100ft distance check
+              timeInterval: 15000, // Every 15 seconds for 100ft check (was 5s - improved battery)
+              distanceInterval: 30, // Every 30 meters (was 10m - improved battery)
             },
             (newPosition) => {
               if (!isMounted) return; // Guard against updates after unmount

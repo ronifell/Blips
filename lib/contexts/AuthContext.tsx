@@ -12,6 +12,7 @@ interface AuthContextType {
   isBypassed: boolean;
   isAdmin: boolean;
   setBypass: (bypassed: boolean) => void;
+  refreshSession: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -21,6 +22,7 @@ const AuthContext = createContext<AuthContextType>({
   isBypassed: false,
   isAdmin: false,
   setBypass: () => {},
+  refreshSession: async () => {},
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -32,9 +34,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isReady, setIsReady] = useState(false);
   const appState = useRef(AppState.currentState);
   const currentSessionIdRef = useRef<string | null>(null);
+  const isMountedRef = useRef(true);
+  const sessionRefreshInProgressRef = useRef(false);
 
   // Load user profile data including admin status
-  const loadUserProfile = async (userId: string) => {
+  const loadUserProfile = async (userId: string): Promise<boolean> => {
     try {
       const { data, error } = await supabase
         .from('users')
@@ -44,104 +48,142 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (error) {
         logger.error('❌ [AuthContext] Error loading user profile:', error);
-        setIsAdmin(false);
-        return;
+        if (isMountedRef.current) setIsAdmin(false);
+        return false;
       }
 
       if (!data) {
         logger.warn('⚠️ [AuthContext] No user profile found - user record missing in users table');
-        setIsAdmin(false);
-        return;
+        if (isMountedRef.current) setIsAdmin(false);
+        return false;
       }
 
       logger.log('👤 [AuthContext] User profile loaded. Admin status:', data?.is_admin || false);
-      setIsAdmin(data?.is_admin || false);
+      if (isMountedRef.current) {
+        setIsAdmin(data?.is_admin || false);
+      }
+      return true;
     } catch (error) {
       logger.error('❌ [AuthContext] Failed to load user profile:', error);
-      setIsAdmin(false);
+      if (isMountedRef.current) setIsAdmin(false);
+      return false;
     }
   };
 
+  /**
+   * IMPROVED: Refresh session with proper error handling and race condition prevention
+   */
+  const refreshSession = async (): Promise<void> => {
+    if (sessionRefreshInProgressRef.current) {
+      logger.log('⏳ [AuthContext] Session refresh already in progress, skipping');
+      return;
+    }
+
+    try {
+      sessionRefreshInProgressRef.current = true;
+      logger.log('🔄 [AuthContext] Refreshing session...');
+
+      const { data: { session: refreshedSession }, error } = await supabase.auth.refreshSession();
+
+      if (!isMountedRef.current) {
+        logger.log('⚠️ [AuthContext] Component unmounted during refresh, aborting');
+        return;
+      }
+
+      if (error || !refreshedSession) {
+        logger.error('❌ [AuthContext] Session refresh failed:', error?.message);
+        logger.log('🔄 [AuthContext] Signing out and clearing invalid session...');
+
+        // Session is invalid, clear it
+        await supabase.auth.signOut();
+        currentSessionIdRef.current = null;
+        setSession(null);
+        setUser(null);
+        setIsAdmin(false);
+
+        logger.log('✅ [AuthContext] Invalid session cleared');
+        return;
+      }
+
+      logger.log('✅ [AuthContext] Session refreshed successfully');
+      currentSessionIdRef.current = refreshedSession.user.id;
+      setSession(refreshedSession);
+      setUser(refreshedSession.user);
+
+      // Load user profile in background (non-blocking)
+      loadUserProfile(refreshedSession.user.id);
+
+      // Register for push notifications (non-blocking)
+      registerForPushNotificationsAsync(refreshedSession.user.id);
+    } catch (error) {
+      logger.error('❌ [AuthContext] Unexpected error during session refresh:', error);
+    } finally {
+      sessionRefreshInProgressRef.current = false;
+    }
+  };
+
+  /**
+   * IMPROVED: Initialize auth with proper sequencing and error handling
+   */
   useEffect(() => {
+    isMountedRef.current = true;
     logger.log('🔐 [AuthContext] Initializing auth...');
 
-    // Get initial session
-    supabase.auth.getSession().then(async ({ data: { session }, error }) => {
-      logger.log('🔐 [AuthContext] Initial session loaded from storage:', session ? 'FOUND' : 'NOT FOUND');
+    let authSubscription: { unsubscribe: () => void } | null = null;
 
-      if (error) {
-        logger.error('❌ [AuthContext] Error loading session:', error);
-      }
+    const initializeAuth = async () => {
+      try {
+        // Step 1: Get initial session
+        const { data: { session: initialSession }, error } = await supabase.auth.getSession();
 
-      // Move ALL state updates to next tick to avoid updating during render
-      setTimeout(() => {
-        currentSessionIdRef.current = session?.user?.id || null;
-        setSession(session);
-        setUser(session?.user ?? null);
+        logger.log('🔐 [AuthContext] Initial session loaded:', initialSession ? 'FOUND' : 'NOT FOUND');
+
+        if (error) {
+          logger.error('❌ [AuthContext] Error loading session:', error);
+        }
+
+        if (!isMountedRef.current) return;
+
+        // Step 2: Update state (only if mounted)
+        currentSessionIdRef.current = initialSession?.user?.id || null;
+        setSession(initialSession);
+        setUser(initialSession?.user ?? null);
         setIsReady(true);
 
-        // Then update loading state after children have had time to mount
-        setTimeout(() => {
+        // Step 3: If we have a session, validate it
+        if (initialSession) {
+          logger.log('🔐 [AuthContext] Validating stored session...');
+          await refreshSession();
+        }
+
+        // Step 4: Mark as ready AFTER validation
+        if (isMountedRef.current) {
           setIsLoading(false);
-          logger.log('🔐 [AuthContext] Auth initialization complete (UI unblocked)');
-        }, 100);
-      }, 0);
-
-      // If we have a session, validate and load profile in background
-      if (session) {
-        logger.log('🔐 [AuthContext] Found stored session, validating in background...');
-        logger.log('   User ID:', session.user.id);
-        logger.log('   Expires at:', new Date(session.expires_at! * 1000).toLocaleString());
-
-        // Do these operations in background (non-blocking)
-        (async () => {
-          // Validate session by refreshing
-          const { data: { session: refreshedSession }, error: refreshError } = await supabase.auth.refreshSession();
-
-          if (refreshError || !refreshedSession) {
-            logger.error('❌ [AuthContext] Session validation FAILED - session is invalid/expired');
-            logger.error('   Error:', refreshError?.message);
-            logger.log('🔄 [AuthContext] Signing out and clearing invalid session...');
-
-            // Session is invalid, clear it
-            await supabase.auth.signOut();
-            currentSessionIdRef.current = null;
-            setSession(null);
-            setUser(null);
-
-            logger.log('✅ [AuthContext] Invalid session cleared. User will be redirected to login.');
-          } else {
-            logger.log('✅ [AuthContext] Session validated successfully!');
-            currentSessionIdRef.current = refreshedSession.user.id;
-            setSession(refreshedSession);
-            setUser(refreshedSession.user);
-
-            // Load user profile including admin status (non-blocking)
-            loadUserProfile(refreshedSession.user.id).catch(err => {
-              logger.error('Failed to load user profile:', err);
-            });
-
-            // Register for push notifications (non-blocking)
-            registerForPushNotificationsAsync(refreshedSession.user.id);
-          }
-        })();
-      } else {
-        logger.log('ℹ️ [AuthContext] No stored session found. User needs to login.');
+          logger.log('🔐 [AuthContext] Auth initialization complete');
+        }
+      } catch (error) {
+        logger.error('❌ [AuthContext] Fatal error during auth initialization:', error);
+        if (isMountedRef.current) {
+          setIsLoading(false);
+          setIsReady(true);
+        }
       }
-    });
+    };
 
-    // Listen for auth changes
+    // Initialize auth
+    initializeAuth();
+
+    // Step 5: Set up auth state change listener
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
-      const newSessionId = session?.user?.id || null;
+    } = supabase.auth.onAuthStateChange(async (event, newSession) => {
+      if (!isMountedRef.current) return;
 
+      const newSessionId = newSession?.user?.id || null;
       logger.log('🔐 [AuthContext] Auth state changed:', event, newSessionId || 'null');
 
-      // Skip INITIAL_SESSION and TOKEN_REFRESHED during initial load
-      // We already handle session loading via getSession() above
+      // Skip duplicate events for the same session
       if (event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED') {
-        // Only skip if this is the same session we already have
         if (newSessionId === currentSessionIdRef.current) {
           logger.log(`   ↳ Skipping ${event} (already handled)`);
           return;
@@ -151,44 +193,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       logger.log('   ↳ Processing new session');
       currentSessionIdRef.current = newSessionId;
 
-      setSession(session);
-      setUser(session?.user ?? null);
+      setSession(newSession);
+      setUser(newSession?.user ?? null);
       setIsLoading(false);
 
       // Load user profile including admin status
-      if (session?.user) {
-        await loadUserProfile(session.user.id);
+      if (newSession?.user) {
+        await loadUserProfile(newSession.user.id);
 
         // Register for push notifications in background (non-blocking)
-        registerForPushNotificationsAsync(session.user.id);
+        registerForPushNotificationsAsync(newSession.user.id);
       } else {
         setIsAdmin(false);
       }
     });
 
-    return () => subscription.unsubscribe();
+    authSubscription = subscription;
+
+    // Cleanup
+    return () => {
+      isMountedRef.current = false;
+      authSubscription?.unsubscribe();
+      logger.log('🔐 [AuthContext] Cleaned up auth subscription');
+    };
   }, []);
 
-  // Refresh session when app comes to foreground
+  /**
+   * Refresh session when app comes to foreground
+   */
   useEffect(() => {
     const subscription = AppState.addEventListener('change', async (nextAppState: AppStateStatus) => {
+      if (!isMountedRef.current) return;
+
       if (appState.current.match(/inactive|background/) && nextAppState === 'active') {
         logger.log('🔐 [AuthContext] App came to foreground, refreshing session...');
-
-        // Refresh the session
-        const { data: { session: refreshedSession }, error } = await supabase.auth.refreshSession();
-
-        if (error) {
-          logger.error('❌ [AuthContext] Failed to refresh session:', error);
-        } else if (refreshedSession) {
-          logger.log('✅ [AuthContext] Session refreshed successfully');
-          currentSessionIdRef.current = refreshedSession.user.id;
-          setSession(refreshedSession);
-          setUser(refreshedSession.user);
-        } else {
-          logger.log('⚠️ [AuthContext] No session to refresh');
-          currentSessionIdRef.current = null;
-        }
+        await refreshSession();
       }
       appState.current = nextAppState;
     });
@@ -208,7 +247,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ session, user, isLoading, isBypassed, isAdmin, setBypass }}>
+    <AuthContext.Provider value={{
+      session,
+      user,
+      isLoading,
+      isBypassed,
+      isAdmin,
+      setBypass,
+      refreshSession
+    }}>
       {children}
     </AuthContext.Provider>
   );
