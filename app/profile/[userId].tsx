@@ -350,49 +350,71 @@ export default function ProfileScreen() {
         // Get Google Maps API key
         const apiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
 
-        // Load likes count and location names in the background
-        Promise.all(
-          blipsData.map(async (blip, index) => {
-            try {
-              // Get likes count
-              const { count } = await getBlipLikes(blip.id);
+        // OPTIMIZED: Batch geocoding and deduplicate coordinates
+        (async () => {
+          try {
+            // Step 1: Get all likes counts in parallel (non-blocking)
+            const likesPromises = blipsData.map(blip => getBlipLikes(blip.id));
+            const likesResults = await Promise.all(likesPromises);
+            const likesMap = new Map(blipsData.map((blip, i) => [blip.id, likesResults[i].count]));
 
-              // Get location name from reverse geocoding
-              let locationName = 'Unknown Location';
-              if (apiKey) {
+            // Step 2: Deduplicate coordinates (round to 3 decimal places ≈ 111m precision)
+            // Multiple blips at same/nearby location = 1 API call
+            const coordsCache = new Map<string, string>();
+            const uniqueCoords = new Map<string, { lat: number; lng: number }>();
+
+            blipsData.forEach(blip => {
+              const coordKey = `${blip.latitude.toFixed(3)},${blip.longitude.toFixed(3)}`;
+              if (!uniqueCoords.has(coordKey)) {
+                uniqueCoords.set(coordKey, { lat: blip.latitude, lng: blip.longitude });
+              }
+            });
+
+            logger.log(`📍 Geocoding optimization: ${blipsData.length} blips → ${uniqueCoords.size} unique locations`);
+
+            // Step 3: Fetch location names for unique coordinates only
+            if (apiKey) {
+              const geocodePromises = Array.from(uniqueCoords.entries()).map(async ([coordKey, coords]) => {
                 try {
                   const response = await fetch(
-                    `https://maps.googleapis.com/maps/api/geocode/json?latlng=${blip.latitude},${blip.longitude}&key=${apiKey}`
+                    `https://maps.googleapis.com/maps/api/geocode/json?latlng=${coords.lat},${coords.lng}&key=${apiKey}`
                   );
                   const data = await response.json();
+
+                  let locationName = 'Unknown Location';
                   if (data.results && data.results.length > 0) {
-                    // Get a short, readable location (locality or neighborhood)
                     const result = data.results[0];
                     const addressComponents = result.address_components;
                     const locality = addressComponents.find((c: any) => c.types.includes('locality'))?.long_name;
                     const neighborhood = addressComponents.find((c: any) => c.types.includes('neighborhood'))?.long_name;
                     locationName = neighborhood || locality || result.formatted_address.split(',')[0];
                   }
+
+                  coordsCache.set(coordKey, locationName);
                 } catch (geoError) {
                   logger.error('Error fetching location name:', geoError);
+                  coordsCache.set(coordKey, 'Unknown Location');
                 }
-              }
-
-              // Update individual blip with likes and location
-              setBlips(prev => {
-                const updated = [...prev];
-                updated[index] = {
-                  ...updated[index],
-                  likes_count: count,
-                  location_name: locationName,
-                };
-                return updated;
               });
-            } catch (error) {
-              logger.error('Error loading blip data:', error);
+
+              await Promise.all(geocodePromises);
             }
-          })
-        ).catch(err => logger.error('Error in background loading:', err));
+
+            // Step 4: Update all blips with cached location names and likes
+            setBlips(prev => {
+              return prev.map(blip => {
+                const coordKey = `${blip.latitude.toFixed(3)},${blip.longitude.toFixed(3)}`;
+                return {
+                  ...blip,
+                  likes_count: likesMap.get(blip.id) || 0,
+                  location_name: coordsCache.get(coordKey) || 'Unknown Location',
+                };
+              });
+            });
+          } catch (error) {
+            logger.error('Error in background loading:', error);
+          }
+        })();
       }
 
       // Load followers count
