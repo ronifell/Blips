@@ -197,46 +197,60 @@ export async function getUserConversations(): Promise<{
       return { conversations: [], requests: [] };
     }
 
-    // Enrich with other user info and last message
-    const enrichedConversations = await Promise.all(
-      conversations.map(async (conv) => {
-        // Determine who the other user is
-        const otherUserId = conv.participant1_id === user.id
-          ? conv.participant2_id
-          : conv.participant1_id;
-
-        // Fetch other user info
-        const { data: otherUser } = await supabase
-          .from('users')
-          .select('id, username, avatar_url')
-          .eq('id', otherUserId)
-          .single();
-
-        // Fetch last message
-        const { data: lastMessage } = await supabase
-          .from('messages')
-          .select('content, sender_id, created_at')
-          .eq('conversation_id', conv.id)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        // Count unread messages
-        const { count: unreadCount } = await supabase
-          .from('messages')
-          .select('*', { count: 'exact', head: true })
-          .eq('conversation_id', conv.id)
-          .eq('is_read', false)
-          .neq('sender_id', user.id); // Don't count own messages
-
-        return {
-          ...conv,
-          other_user: otherUser || undefined,
-          last_message: lastMessage || undefined,
-          unread_count: unreadCount || 0,
-        };
-      })
+    // OPTIMIZED: Batch all queries instead of N+1
+    const otherUserIds = conversations.map(conv =>
+      conv.participant1_id === user.id ? conv.participant2_id : conv.participant1_id
     );
+    const conversationIds = conversations.map(c => c.id);
+
+    // Batch query 1: Get all users at once
+    const { data: users } = await supabase
+      .from('users')
+      .select('id, username, avatar_url')
+      .in('id', otherUserIds);
+    const userMap = new Map(users?.map(u => [u.id, u]) || []);
+
+    // Batch query 2: Get all last messages at once
+    const { data: allMessages } = await supabase
+      .from('messages')
+      .select('conversation_id, content, sender_id, created_at')
+      .in('conversation_id', conversationIds)
+      .order('created_at', { ascending: false });
+
+    const lastMessageMap = new Map();
+    allMessages?.forEach(msg => {
+      if (!lastMessageMap.has(msg.conversation_id)) {
+        lastMessageMap.set(msg.conversation_id, msg);
+      }
+    });
+
+    // Batch query 3: Get all unread counts at once
+    const { data: unreadMessages } = await supabase
+      .from('messages')
+      .select('conversation_id, id')
+      .in('conversation_id', conversationIds)
+      .eq('is_read', false)
+      .neq('sender_id', user.id);
+
+    const unreadCountMap = new Map();
+    unreadMessages?.forEach(msg => {
+      const count = unreadCountMap.get(msg.conversation_id) || 0;
+      unreadCountMap.set(msg.conversation_id, count + 1);
+    });
+
+    // Assemble enriched conversations
+    const enrichedConversations = conversations.map(conv => {
+      const otherUserId = conv.participant1_id === user.id
+        ? conv.participant2_id
+        : conv.participant1_id;
+
+      return {
+        ...conv,
+        other_user: userMap.get(otherUserId),
+        last_message: lastMessageMap.get(conv.id),
+        unread_count: unreadCountMap.get(conv.id) || 0,
+      };
+    });
 
     // Separate into accepted conversations and requests
     const accepted = enrichedConversations.filter((conv) => conv.is_accepted);

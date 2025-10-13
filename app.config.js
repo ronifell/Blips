@@ -32,6 +32,7 @@ export default ({ config }) => {
       orientation: "portrait",
       icon: "./assets/icon.png",
       userInterfaceStyle: "dark",
+      jsEngine: "hermes",
       newArchEnabled: true,
       splash: {
         image: "./assets/splash-icon.png",

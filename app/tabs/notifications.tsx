@@ -43,12 +43,7 @@ export default function NotificationsScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadNotifications();
-    loadFriendRequestCount();
-    markNotificationsAsViewed();
-  }, []);
-
+  // Use only useFocusEffect to avoid duplicate fetches on mount
   useFocusEffect(
     React.useCallback(() => {
       loadNotifications();

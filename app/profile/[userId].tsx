@@ -185,15 +185,15 @@ function BlipCard({ blip, isOwnProfile }: { blip: UserBlip; isOwnProfile: boolea
       </TouchableOpacity>
 
       {/* Full-screen preview modal - Video only loads when modal is open */}
-      <Modal
-        visible={showPreview}
-        transparent={false}
-        animationType="fade"
-        onRequestClose={() => setShowPreview(false)}
-      >
-        <View style={styles.previewContainer}>
-          {/* Full-screen video - only mounted when modal is visible */}
-          {showPreview && (
+      {showPreview && (
+        <Modal
+          visible={showPreview}
+          transparent={false}
+          animationType="fade"
+          onRequestClose={() => setShowPreview(false)}
+        >
+          <View style={styles.previewContainer}>
+            {/* Full-screen video - only mounted when modal is visible */}
             <Video
               ref={previewVideoRef}
               source={{ uri: blip.video_url }}
@@ -203,14 +203,14 @@ function BlipCard({ blip, isOwnProfile }: { blip: UserBlip; isOwnProfile: boolea
               isLooping={false}
               isMuted={true}
             />
-          )}
 
-          {/* Blur overlay on top */}
-          <BlurView intensity={50} style={styles.previewBlurOverlay} tint="dark">
-            <Text style={styles.previewText}>3 Second Preview</Text>
-          </BlurView>
-        </View>
-      </Modal>
+            {/* Blur overlay on top */}
+            <BlurView intensity={50} style={styles.previewBlurOverlay} tint="dark">
+              <Text style={styles.previewText}>3 Second Preview</Text>
+            </BlurView>
+          </View>
+        </Modal>
+      )}
     </>
   );
 }
