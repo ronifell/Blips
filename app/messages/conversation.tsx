@@ -22,10 +22,12 @@ import {
 } from '../../lib/services/messages';
 import { logger } from '@/lib/utils/logger';
 import { EmptyState } from '@/components/EmptyState';
+import { useSubscriptionManager } from '../../lib/hooks/useSubscriptionManager';
 
 export default function ConversationScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const subManager = useSubscriptionManager();
   const params = useLocalSearchParams<{
     conversationId: string;
     userId: string;
@@ -43,11 +45,14 @@ export default function ConversationScreen() {
     markAsRead();
   }, []);
 
-  // Set up real-time subscription
+  // Set up real-time subscription with subscription manager
   useEffect(() => {
     if (!params.conversationId) return;
 
-    const subscription = subscribeToMessages(params.conversationId, (newMessage) => {
+    const channel = subscribeToMessages(params.conversationId, (newMessage) => {
+      // Only update if component is still mounted
+      if (!subManager.isMounted()) return;
+
       setMessages((prev) => {
         // Check if message already exists (prevents duplicates)
         if (prev.some((msg) => msg.id === newMessage.id)) {
@@ -62,9 +67,10 @@ export default function ConversationScreen() {
       }, 100);
     });
 
-    return () => {
-      subscription.unsubscribe();
-    };
+    // Register subscription with manager for tracking and auto-cleanup
+    subManager.addSubscription(channel, `conversation-${params.conversationId}`);
+
+    // Cleanup happens automatically via subscription manager
   }, [params.conversationId]);
 
   const loadMessages = async () => {
