@@ -24,6 +24,7 @@ export default function RecordScreen() {
   const [showPostOptionsModal, setShowPostOptionsModal] = useState(false);
   const [isVerified, setIsVerified] = useState(false);
   const [maxDuration, setMaxDuration] = useState(30); // Default 30s for regular users
+  const [capturedLocation, setCapturedLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const cameraRef = useRef<CameraView>(null);
   const videoRef = useRef<Video>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -91,6 +92,24 @@ export default function RecordScreen() {
         );
         return;
       }
+
+      // CAPTURE LOCATION AS SOON AS RECORDING STARTS
+      // This ensures the blip is dropped at the location where recording began,
+      // not where the user is when they press "Post" (important for driving scenarios)
+      logger.log('📍 Capturing location at start of recording...');
+      const { status: locationStatus } = await Location.requestForegroundPermissionsAsync();
+
+      if (locationStatus !== 'granted') {
+        Alert.alert('Permission Denied', 'Location permission is required to post blips.');
+        return;
+      }
+
+      const currentLocation = await Location.getCurrentPositionAsync({});
+      setCapturedLocation({
+        latitude: currentLocation.coords.latitude,
+        longitude: currentLocation.coords.longitude,
+      });
+      logger.log('📍 Location captured:', currentLocation.coords.latitude, currentLocation.coords.longitude);
 
       isRecordingRef.current = true;
       setIsRecording(true);
@@ -315,20 +334,16 @@ export default function RecordScreen() {
 
       logger.log('User authenticated:', user.id);
 
-      // Request location permission
-      const { status } = await Location.requestForegroundPermissionsAsync();
-
-      if (status !== 'granted') {
-        Alert.alert('Permission Denied', 'Location permission is required to post blips.');
+      // Use the location that was captured when recording started
+      // This ensures the blip is at the correct location even if user moved while recording/reviewing
+      if (!capturedLocation) {
+        Alert.alert('Location Error', 'Location was not captured. Please try recording again.');
         setIsUploading(false);
         setShowPostOptionsModal(false);
         return;
       }
 
-      logger.log('Getting location...');
-      // Get current location
-      const location = await Location.getCurrentPositionAsync({});
-      logger.log('Location obtained:', location.coords.latitude, location.coords.longitude);
+      logger.log('📍 Using captured location:', capturedLocation.latitude, capturedLocation.longitude);
 
       logger.log('Starting video upload...');
       // Upload video to Supabase Storage with compression and thumbnail generation
