@@ -448,6 +448,13 @@ export default function MapScreen() {
   const mapRegionDebounceRef = useRef<NodeJS.Timeout | null>(null);
   const isInitialLoadRef = useRef(true);
 
+  // Set activeFilter to 'Filter' when navigating with filterUserId param
+  useEffect(() => {
+    if (filterUserId && filterUsername) {
+      setActiveFilter('Filter');
+    }
+  }, [filterUserId, filterUsername]);
+
   // Log auth state on mount
   useEffect(() => {
     logger.log('🔐 [MapScreen] Component mounted. User:', user?.id || 'null');

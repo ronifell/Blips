@@ -362,8 +362,8 @@ export default function RecordScreen() {
       await createBlip({
         video_url: videoUrl,
         thumbnail_url: thumbnailUrl,
-        latitude: location.coords.latitude,
-        longitude: location.coords.longitude,
+        latitude: capturedLocation.latitude,
+        longitude: capturedLocation.longitude,
         duration: recordingTime,
         visibility: selectedPrivacy,
         is_scheduled: false,
