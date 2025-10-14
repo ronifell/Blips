@@ -18,9 +18,10 @@ import { EmptyState } from '@/components/EmptyState';
 
 interface Notification {
   id: string;
-  type: 'like' | 'follow' | 'friend_request' | 'upload';
+  type: 'like' | 'follow' | 'friend_request' | 'upload' | 'comment' | 'comment_reply';
   user_id: string;
   blip_id?: string;
+  comment_id?: string;
   created_at: string;
   user?: {
     username: string;
@@ -32,6 +33,7 @@ interface Notification {
     video_url: string;
   };
   friend_request_id?: string;
+  comment_content?: string;
 }
 
 export default function NotificationsScreen() {
@@ -185,6 +187,48 @@ export default function NotificationsScreen() {
         });
       });
 
+      // Get comments on user's blips
+      let comments = null;
+      if (userBlipIds.length > 0) {
+        const { data: commentsData, error: commentsError } = await supabase
+          .from('blip_comments')
+          .select(`
+            id,
+            created_at,
+            user_id,
+            blip_id,
+            content,
+            parent_comment_id,
+            users!blip_comments_user_id_fkey (username, avatar_url, is_verified),
+            blips!blip_comments_blip_id_fkey (thumbnail_url, video_url)
+          `)
+          .in('blip_id', userBlipIds)
+          .neq('user_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(20);
+
+        if (commentsError) {
+          logger.error('Error fetching comments:', commentsError);
+        } else {
+          comments = commentsData;
+        }
+      }
+
+      // Add comment notifications
+      comments?.forEach((comment: any) => {
+        allNotifications.push({
+          id: comment.id,
+          type: comment.parent_comment_id ? 'comment_reply' : 'comment',
+          user_id: comment.user_id,
+          blip_id: comment.blip_id,
+          comment_id: comment.id,
+          created_at: comment.created_at,
+          user: comment.users,
+          blip: comment.blips,
+          comment_content: comment.content,
+        });
+      });
+
       // Sort by verified status first, then by date
       // Verified users appear at the top within the same time period
       allNotifications.sort((a, b) => {
@@ -240,6 +284,10 @@ export default function NotificationsScreen() {
         return 'like your blip.';
       case 'upload':
         return 'Upload new blip.';
+      case 'comment':
+        return `commented: "${notification.comment_content?.substring(0, 50)}${(notification.comment_content?.length || 0) > 50 ? '...' : ''}"`;
+      case 'comment_reply':
+        return `replied: "${notification.comment_content?.substring(0, 50)}${(notification.comment_content?.length || 0) > 50 ? '...' : ''}"`;
       default:
         return '';
     }
@@ -249,7 +297,7 @@ export default function NotificationsScreen() {
     <TouchableOpacity
       style={styles.notificationItem}
       onPress={() => {
-        if (item.type === 'like' && item.blip_id) {
+        if ((item.type === 'like' || item.type === 'comment' || item.type === 'comment_reply') && item.blip_id) {
           router.push({
             pathname: '/blip/viewer',
             params: {

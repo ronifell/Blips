@@ -74,33 +74,6 @@ export default function FriendRequestsScreen() {
 
       if (updateError) throw updateError;
 
-      // Auto-follow: Both users follow each other when they become friends
-      // Add follower relationship (user follows sender)
-      await supabase
-        .from('followers')
-        .insert({
-          follower_id: user.id,
-          following_id: senderId,
-        })
-        .then(({ error }) => {
-          if (error && error.code !== '23505') { // Ignore duplicate key errors
-            logger.error('Error creating follower relationship (user->sender):', error);
-          }
-        });
-
-      // Add follower relationship (sender follows user)
-      await supabase
-        .from('followers')
-        .insert({
-          follower_id: senderId,
-          following_id: user.id,
-        })
-        .then(({ error }) => {
-          if (error && error.code !== '23505') { // Ignore duplicate key errors
-            logger.error('Error creating follower relationship (sender->user):', error);
-          }
-        });
-
       // Remove from the list
       setFriendRequests(prev => prev.filter(req => req.id !== requestId));
 

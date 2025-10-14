@@ -1044,7 +1044,20 @@ export default function MapScreen() {
         conversationsWithUnreadMessages = uniqueConversations.size;
       }
 
-      setUnreadCount(likesCount + (followersCount || 0) + (friendCount || 0));
+      // Get comments count on user's blips (only new ones since last view)
+      let commentsCount = 0;
+      if (blipIds.length > 0) {
+        const { count } = await supabase
+          .from('blip_comments')
+          .select('*', { count: 'exact', head: true })
+          .in('blip_id', blipIds)
+          .neq('user_id', user.id)
+          .gt('created_at', lastViewedAt);
+
+        commentsCount = count || 0;
+      }
+
+      setUnreadCount(likesCount + (followersCount || 0) + (friendCount || 0) + commentsCount);
       setUnreadMessagesCount(conversationsWithUnreadMessages);
     } catch (error) {
       logger.error('Error loading unread count:', error);

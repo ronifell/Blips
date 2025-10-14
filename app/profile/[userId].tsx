@@ -425,14 +425,16 @@ export default function ProfileScreen() {
 
       setFollowersCount(followersCount || 0);
 
-      // Load actual friends count (accepted friend requests)
-      const { count: friendsCount } = await supabase
-        .from('friend_requests')
-        .select('*', { count: 'exact', head: true })
-        .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
-        .eq('status', 'accepted');
+      // Load actual friends count using RPC function (bypasses RLS for public viewing)
+      const { data: friendsCount, error: friendsError } = await supabase
+        .rpc('get_friends_count', { target_user_id: userId });
 
-      setFriendsCount(friendsCount || 0);
+      if (friendsError) {
+        logger.error('❌ Error loading friends count:', friendsError);
+        setFriendsCount(0);
+      } else {
+        setFriendsCount(friendsCount || 0);
+      }
 
       // Check if current user follows this profile
       if (currentUser) {
@@ -487,23 +489,11 @@ export default function ProfileScreen() {
         .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${userId}),and(sender_id.eq.${userId},receiver_id.eq.${currentUser.id})`)
         .eq('status', 'accepted');
 
-      // Auto-unfollow: Both users unfollow each other when they unfriend
-      // Remove follower relationship (current user unfollows this user)
-      await supabase
-        .from('followers')
-        .delete()
-        .eq('follower_id', currentUser.id)
-        .eq('following_id', userId);
-
-      // Remove follower relationship (this user unfollows current user)
-      await supabase
-        .from('followers')
-        .delete()
-        .eq('follower_id', userId)
-        .eq('following_id', currentUser.id);
+      // Don't auto-unfollow when unfriending - following is independent
+      // User must manually unfollow if they want to
 
       setAreFriends(false);
-      setIsFollowing(false); // Update following status
+      // Don't change isFollowing state - keep the follow status as is
       // Also update friends count
       setFriendsCount(prev => Math.max(0, prev - 1));
     } else if (friendRequestSent) {
@@ -515,7 +505,11 @@ export default function ProfileScreen() {
         .eq('receiver_id', userId)
         .eq('status', 'pending');
 
+      // Don't auto-unfollow when canceling - following is independent
+      // User must manually unfollow if they want to
+
       setFriendRequestSent(false);
+      // Don't change isFollowing state - keep the follow status as is
     } else {
       // Send friend request
       await supabase
@@ -528,7 +522,24 @@ export default function ProfileScreen() {
           },
         ]);
 
+      // Auto-follow when sending friend request (one-way)
+      const { error: followError } = await supabase
+        .from('followers')
+        .insert([
+          {
+            follower_id: currentUser.id,
+            following_id: userId,
+          },
+        ]);
+
+      // Ignore duplicate key errors (user may already be following)
+      if (followError && followError.code !== '23505') {
+        logger.error('Error creating follower relationship:', followError);
+      }
+
       setFriendRequestSent(true);
+      setIsFollowing(true); // Update UI state
+      setFollowersCount(prev => prev + 1); // Update count
     }
   };
 

@@ -20,6 +20,7 @@ interface UserResult {
   display_name: string | null;
   avatar_url: string | null;
   bio: string | null;
+  is_verified?: boolean;
 }
 
 export default function PeopleSearchScreen() {
@@ -46,7 +47,7 @@ export default function PeopleSearchScreen() {
     // Load some random users or popular users as suggestions
     const { data } = await supabase
       .from('users')
-      .select('id, username, display_name, avatar_url, bio')
+      .select('id, username, display_name, avatar_url, bio, is_verified')
       .neq('id', user?.id || '')
       .limit(10);
 
@@ -60,7 +61,7 @@ export default function PeopleSearchScreen() {
     try {
       const { data, error } = await supabase
         .from('users')
-        .select('id, username, display_name, avatar_url, bio')
+        .select('id, username, display_name, avatar_url, bio, is_verified')
         .or(`username.ilike.%${query}%,display_name.ilike.%${query}%`)
         .neq('id', user?.id || '')
         .limit(20);
@@ -98,7 +99,14 @@ export default function PeopleSearchScreen() {
         )}
       </View>
       <View style={styles.userInfo}>
-        <Text style={styles.displayName}>{item.display_name || item.username}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Text style={styles.displayName}>{item.display_name || item.username}</Text>
+          {item.is_verified && (
+            <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#1DA1F2', justifyContent: 'center', alignItems: 'center' }}>
+              <Text style={{ color: '#fff', fontSize: 12, fontWeight: 'bold' }}>✓</Text>
+            </View>
+          )}
+        </View>
         <Text style={styles.username}>@{item.username}</Text>
         {item.bio && <Text style={styles.bio} numberOfLines={1}>{item.bio}</Text>}
       </View>
