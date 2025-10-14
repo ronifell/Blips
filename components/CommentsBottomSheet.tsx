@@ -392,32 +392,33 @@ export default function CommentsBottomSheet({
             </View>
           )}
 
-          {/* Comments List */}
-          {isLoading ? (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color="#FF6B9D" />
-            </View>
-          ) : comments.length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <Text style={styles.emptyIcon}>💬</Text>
-              <Text style={styles.emptyText}>No comments yet</Text>
-              <Text style={styles.emptySubtext}>Be the first to comment!</Text>
-            </View>
-          ) : (
-            <FlatList
-              data={comments}
-              renderItem={renderComment}
-              keyExtractor={(item) => item.id}
-              contentContainerStyle={styles.commentsList}
-              showsVerticalScrollIndicator={false}
-            />
-          )}
-
-          {/* Comment Input */}
           <KeyboardAvoidingView
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+            keyboardVerticalOffset={Platform.OS === 'ios' ? 100 : 0}
+            style={styles.contentContainer}
           >
+            {/* Comments List */}
+            {isLoading ? (
+              <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color="#FF6B9D" />
+              </View>
+            ) : comments.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <Text style={styles.emptyIcon}>💬</Text>
+                <Text style={styles.emptyText}>No comments yet</Text>
+                <Text style={styles.emptySubtext}>Be the first to comment!</Text>
+              </View>
+            ) : (
+              <FlatList
+                data={comments}
+                renderItem={renderComment}
+                keyExtractor={(item) => item.id}
+                contentContainerStyle={styles.commentsList}
+                showsVerticalScrollIndicator={false}
+              />
+            )}
+
+            {/* Comment Input */}
             {replyingTo && (
               <View style={styles.replyingToContainer}>
                 <Text style={styles.replyingToText}>
@@ -481,6 +482,9 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     maxHeight: '80%',
     paddingBottom: Platform.OS === 'ios' ? 34 : 20,
+  },
+  contentContainer: {
+    flex: 1,
   },
   handleBar: {
     width: 40,
