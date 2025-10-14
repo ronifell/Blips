@@ -139,10 +139,14 @@ export async function getNearbyBlips(
 
     logger.log('[getNearbyBlips] Using auth token:', userToken ? `${userToken.substring(0, 20)}...` : 'NONE');
 
-    // Fetch all public blips using direct HTTP fetch
+    // Get current user
+    const { data: { user } } = await supabase.auth.getUser();
+
+    // Fetch ALL blips (public AND friends-only) using direct HTTP fetch
+    // We'll filter friends-only blips on the client side
     // Only exclude blips scheduled for the future (not blips whose scheduled time has passed)
     const now = new Date().toISOString();
-    const url = `${supabaseUrl}/rest/v1/blips?select=*&is_public=eq.true&or=(scheduled_at.is.null,scheduled_at.lte.${now})&limit=100`;
+    const url = `${supabaseUrl}/rest/v1/blips?select=*&or=(scheduled_at.is.null,scheduled_at.lte.${now})&limit=100`;
 
     const response = await fetch(url, {
       method: 'GET',
@@ -157,8 +161,58 @@ export async function getNearbyBlips(
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
 
-    const allBlips: Blip[] = await response.json();
+    let allBlips: Blip[] = await response.json();
     logger.log('✅ [getNearbyBlips] Query returned blips:', allBlips.length);
+
+    // Get user's friend IDs if authenticated
+    let friendIds: Set<string> = new Set();
+    if (user) {
+      try {
+        const friendsUrl = `${supabaseUrl}/rest/v1/friend_requests?select=sender_id,receiver_id&status=eq.accepted&or=(sender_id.eq.${user.id},receiver_id.eq.${user.id})`;
+        const friendsResponse = await fetch(friendsUrl, {
+          method: 'GET',
+          headers: {
+            'apikey': anonKey,
+            'Authorization': `Bearer ${userToken || anonKey}`,
+            'Content-Type': 'application/json',
+          },
+        });
+
+        if (friendsResponse.ok) {
+          const friendRequests: any[] = await friendsResponse.json();
+          friendIds = new Set(
+            friendRequests.map(req =>
+              req.sender_id === user.id ? req.receiver_id : req.sender_id
+            )
+          );
+          logger.log('✅ [getNearbyBlips] User has', friendIds.size, 'friends');
+        }
+      } catch (error) {
+        logger.error('Error fetching friends:', error);
+      }
+    }
+
+    // Filter blips based on visibility
+    allBlips = allBlips.filter(blip => {
+      // Always show own blips
+      if (user && blip.user_id === user.id) return true;
+
+      // Check visibility field (takes priority over is_public flag)
+      if (blip.visibility === 'friends_only') {
+        // For friends-only blips, only show if viewer is a friend of the owner
+        return user && friendIds.has(blip.user_id);
+      }
+
+      // Show public blips (either visibility='public' or is_public=true)
+      if (blip.visibility === 'public' || blip.is_public) {
+        return true;
+      }
+
+      // Hide all other blips
+      return false;
+    });
+
+    logger.log('✅ [getNearbyBlips] After visibility filter:', allBlips.length, 'blips');
 
     // Calculate distances and filter by radius
     const blipsWithDistance = allBlips.map(blip => {
@@ -178,9 +232,6 @@ export async function getNearbyBlips(
 
     const nearbyBlips = blipsWithDistance.filter(blip => blip.distance_meters <= radiusMeters);
     logger.log('✅ [getNearbyBlips] After distance filter:', nearbyBlips.length, 'blips');
-
-    // Get current user
-    const { data: { user } } = await supabase.auth.getUser();
 
     if (user && nearbyBlips.length > 0) {
       // Get all blip IDs
