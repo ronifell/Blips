@@ -393,25 +393,28 @@ export default function CommentsBottomSheet({
           )}
 
           {/* Comments List */}
-          {isLoading ? (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color="#FF6B9D" />
-            </View>
-          ) : comments.length === 0 ? (
-            <View style={styles.emptyContainer}>
-              <Text style={styles.emptyIcon}>💬</Text>
-              <Text style={styles.emptyText}>No comments yet</Text>
-              <Text style={styles.emptySubtext}>Be the first to comment!</Text>
-            </View>
-          ) : (
-            <FlatList
-              data={comments}
-              renderItem={renderComment}
-              keyExtractor={(item) => item.id}
-              contentContainerStyle={styles.commentsList}
-              showsVerticalScrollIndicator={false}
-            />
-          )}
+          <View style={styles.commentsContainer}>
+            {isLoading ? (
+              <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color="#FF6B9D" />
+              </View>
+            ) : comments.length === 0 ? (
+              <View style={styles.emptyContainer}>
+                <Text style={styles.emptyIcon}>💬</Text>
+                <Text style={styles.emptyText}>No comments yet</Text>
+                <Text style={styles.emptySubtext}>Be the first to comment!</Text>
+              </View>
+            ) : (
+              <FlatList
+                data={comments}
+                renderItem={renderComment}
+                keyExtractor={(item) => item.id}
+                contentContainerStyle={styles.commentsList}
+                showsVerticalScrollIndicator={false}
+                style={styles.flatListContainer}
+              />
+            )}
+          </View>
 
           {/* Comment Input with Keyboard Avoidance */}
           <KeyboardAvoidingView
@@ -557,6 +560,12 @@ const styles = StyleSheet.create({
   },
   filterTabTextActive: {
     color: '#fff',
+  },
+  commentsContainer: {
+    flex: 1,
+  },
+  flatListContainer: {
+    flex: 1,
   },
   loadingContainer: {
     flex: 1,

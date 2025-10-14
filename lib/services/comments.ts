@@ -1,5 +1,6 @@
 import { supabase } from '../supabase';
 import { logger } from '../utils/logger';
+import { sendBlipCommentNotification, sendCommentReplyNotification } from './notifications';
 
 export interface BlipComment {
   id: string;
@@ -61,6 +62,74 @@ export async function createComment(input: CreateCommentInput): Promise<BlipComm
     if (error) {
       logger.error('Error creating comment:', error);
       throw error;
+    }
+
+    // Get the blip owner for notifications and owner-engaged logic
+    const { data: blip } = await supabase
+      .from('blips')
+      .select('user_id')
+      .eq('id', input.blip_id)
+      .single();
+
+    // Get commenter's username for notifications
+    const { data: commenterData } = await supabase
+      .from('users')
+      .select('username')
+      .eq('id', user.id)
+      .single();
+
+    const commenterUsername = commenterData?.username || 'Someone';
+
+    // Handle replies
+    if (input.parent_comment_id) {
+      // Get the parent comment to find its author
+      const { data: parentComment } = await supabase
+        .from('blip_comments')
+        .select('user_id')
+        .eq('id', input.parent_comment_id)
+        .single();
+
+      // If the commenter is the blip owner, mark parent as owner-engaged
+      if (blip && blip.user_id === user.id) {
+        await supabase
+          .from('blip_comments')
+          .update({ is_owner_engaged: true })
+          .eq('id', input.parent_comment_id);
+
+        logger.log('Marked parent comment as owner-engaged');
+      }
+
+      // Send notification to the parent comment author (if not replying to own comment)
+      if (parentComment && parentComment.user_id !== user.id) {
+        try {
+          await sendCommentReplyNotification(
+            parentComment.user_id,
+            commenterUsername,
+            input.blip_id,
+            data.id
+          );
+          logger.log('Sent comment reply notification');
+        } catch (error) {
+          logger.error('Error sending comment reply notification:', error);
+          // Don't throw - notification failure shouldn't break comment creation
+        }
+      }
+    } else {
+      // Top-level comment - notify blip owner (if not commenting on own blip)
+      if (blip && blip.user_id !== user.id) {
+        try {
+          await sendBlipCommentNotification(
+            blip.user_id,
+            commenterUsername,
+            input.blip_id,
+            data.id
+          );
+          logger.log('Sent blip comment notification');
+        } catch (error) {
+          logger.error('Error sending blip comment notification:', error);
+          // Don't throw - notification failure shouldn't break comment creation
+        }
+      }
     }
 
     return data as BlipComment;

@@ -146,3 +146,45 @@ export async function sendBlipLikeNotification(
     }
   );
 }
+
+/**
+ * Send notification when someone comments on a blip
+ */
+export async function sendBlipCommentNotification(
+  blipOwnerUserId: string,
+  commenterUsername: string,
+  blipId: string,
+  commentId: string
+): Promise<void> {
+  await sendPushNotification(
+    blipOwnerUserId,
+    '💬 New Comment!',
+    `${commenterUsername} commented on your blip`,
+    {
+      type: 'comment',
+      blipId,
+      commentId,
+    }
+  );
+}
+
+/**
+ * Send notification when someone replies to a comment
+ */
+export async function sendCommentReplyNotification(
+  originalCommenterUserId: string,
+  replierUsername: string,
+  blipId: string,
+  commentId: string
+): Promise<void> {
+  await sendPushNotification(
+    originalCommenterUserId,
+    '💬 New Reply!',
+    `${replierUsername} replied to your comment`,
+    {
+      type: 'comment_reply',
+      blipId,
+      commentId,
+    }
+  );
+}
