@@ -149,7 +149,8 @@ export async function sendMessage(
         *,
         sender:users!messages_sender_id_fkey (
           username,
-          avatar_url
+          avatar_url,
+          is_verified
         )
       `)
       .single();
@@ -206,7 +207,7 @@ export async function getUserConversations(): Promise<{
     // Batch query 1: Get all users at once
     const { data: users } = await supabase
       .from('users')
-      .select('id, username, avatar_url')
+      .select('id, username, avatar_url, is_verified')
       .in('id', otherUserIds);
     const userMap = new Map(users?.map(u => [u.id, u]) || []);
 
@@ -293,7 +294,8 @@ export async function getConversationMessages(conversationId: string): Promise<M
         *,
         sender:users!messages_sender_id_fkey (
           username,
-          avatar_url
+          avatar_url,
+          is_verified
         )
       `)
       .eq('conversation_id', conversationId)

@@ -11,8 +11,10 @@ import {
   Image,
   ActivityIndicator,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useAuth } from '../../lib/contexts/AuthContext';
+import { supabase } from '../../lib/supabase';
 import {
   getConversationMessages,
   sendMessage,
@@ -38,11 +40,16 @@ export default function ConversationScreen() {
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isSending, setIsSending] = useState(false);
+  const [otherUserData, setOtherUserData] = useState<{
+    avatar_url: string | null;
+    is_verified: boolean;
+  } | null>(null);
   const flatListRef = useRef<FlatList>(null);
 
   useEffect(() => {
     loadMessages();
     markAsRead();
+    loadOtherUserData();
   }, []);
 
   // Set up real-time subscription with subscription manager
@@ -91,6 +98,22 @@ export default function ConversationScreen() {
 
   const markAsRead = async () => {
     await markMessagesAsRead(params.conversationId);
+  };
+
+  const loadOtherUserData = async () => {
+    try {
+      const { data } = await supabase
+        .from('users')
+        .select('avatar_url, is_verified')
+        .eq('id', params.userId)
+        .single();
+
+      if (data) {
+        setOtherUserData(data);
+      }
+    } catch (error) {
+      logger.error('Error loading other user data:', error);
+    }
   };
 
   const handleSend = async () => {
@@ -203,7 +226,26 @@ export default function ConversationScreen() {
             })
           }
         >
-          <Text style={styles.headerTitle}>{params.username}</Text>
+          <View style={styles.headerAvatar}>
+            {otherUserData?.avatar_url ? (
+              <Image
+                source={{ uri: otherUserData.avatar_url }}
+                style={styles.headerAvatarImage}
+              />
+            ) : (
+              <View style={styles.headerAvatarPlaceholder}>
+                <Text style={styles.headerAvatarText}>
+                  {params.username.charAt(0).toUpperCase()}
+                </Text>
+              </View>
+            )}
+          </View>
+          <View style={styles.headerTitleContainer}>
+            <Text style={styles.headerTitle}>{params.username}</Text>
+            {otherUserData?.is_verified && (
+              <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" />
+            )}
+          </View>
         </TouchableOpacity>
         <View style={styles.placeholder} />
       </View>
@@ -292,6 +334,36 @@ const styles = StyleSheet.create({
   headerCenter: {
     flex: 1,
     alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  headerAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  headerAvatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  headerAvatarPlaceholder: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#FF69B4',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerAvatarText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+  headerTitleContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   headerTitle: {
     fontSize: 18,

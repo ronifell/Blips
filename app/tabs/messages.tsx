@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import {
@@ -147,9 +148,14 @@ export default function MessagesScreen() {
 
         <View style={styles.conversationContent}>
           <View style={styles.conversationHeader}>
-            <Text style={[styles.username, isUnread && styles.unreadUsername]}>
-              {item.other_user?.username}
-            </Text>
+            <View style={styles.usernameContainer}>
+              <Text style={[styles.username, isUnread && styles.unreadUsername]}>
+                {item.other_user?.username}
+              </Text>
+              {item.other_user?.is_verified && (
+                <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" />
+              )}
+            </View>
             <Text style={styles.timeAgo}>
               {item.last_message_at ? getTimeAgo(item.last_message_at) : ''}
             </Text>
@@ -191,7 +197,12 @@ export default function MessagesScreen() {
         </View>
 
         <View style={styles.requestContent}>
-          <Text style={styles.username}>{item.other_user?.username}</Text>
+          <View style={styles.usernameContainer}>
+            <Text style={styles.username}>{item.other_user?.username}</Text>
+            {item.other_user?.is_verified && (
+              <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" />
+            )}
+          </View>
           <Text style={styles.messageText} numberOfLines={2}>
             {item.last_message?.content || 'Sent you a message'}
           </Text>
@@ -416,6 +427,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 4,
+  },
+  usernameContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   username: {
     fontSize: 16,

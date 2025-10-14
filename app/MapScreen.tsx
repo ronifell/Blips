@@ -197,7 +197,7 @@ const ClusterMarker = React.memo(({ count, blips }: { count: number; blips: Blip
 });
 
 // BlipMarker component to show user avatar with React.memo
-const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, borderColor }: { blipId: string; userId: string; hasViewed?: boolean; isScheduled?: boolean; borderColor?: string }) => {
+const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFriendsOnly, borderColor }: { blipId: string; userId: string; hasViewed?: boolean; isScheduled?: boolean; isFriendsOnly?: boolean; borderColor?: string }) => {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [username, setUsername] = useState<string>('');
   const [isLoading, setIsLoading] = useState(true);
@@ -262,6 +262,12 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, borderC
             </Text>
           )}
         </View>
+        {/* Friends-only lock badge */}
+        {isFriendsOnly && (
+          <View style={styles.lockBadge}>
+            <Ionicons name="lock-closed" size={10} color="#9B59B6" />
+          </View>
+        )}
         <View style={[
           styles.pinPoint,
           isScheduled && styles.scheduledPinPoint,
@@ -276,6 +282,7 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, borderC
     prevProps.userId === nextProps.userId &&
     prevProps.hasViewed === nextProps.hasViewed &&
     prevProps.isScheduled === nextProps.isScheduled &&
+    prevProps.isFriendsOnly === nextProps.isFriendsOnly &&
     prevProps.borderColor === nextProps.borderColor
   );
 });
@@ -1405,7 +1412,7 @@ export default function MapScreen() {
               longitude: blip.longitude,
             }}
             onPress={() => handleBlipPress(blip)}
-            accessibilityLabel={`Blip marker${blip.has_viewed ? ', already viewed' : ''}${blip.is_scheduled ? ', scheduled' : ''}`}
+            accessibilityLabel={`Blip marker${blip.has_viewed ? ', already viewed' : ''}${blip.is_scheduled ? ', scheduled' : ''}${blip.visibility === 'friends_only' ? ', friends only' : ''}`}
             accessibilityHint="Tap to view this blip"
           >
             <BlipMarker
@@ -1413,6 +1420,7 @@ export default function MapScreen() {
               userId={blip.user_id}
               hasViewed={blip.has_viewed}
               isScheduled={blip.is_scheduled}
+              isFriendsOnly={blip.visibility === 'friends_only'}
               borderColor={getMarkerBorderColor(blip, user?.id, friendIds, followingIds)}
             />
           </Marker>
@@ -2200,6 +2208,23 @@ const styles = StyleSheet.create({
   },
   heartIcon: {
     fontSize: 12,
+  },
+  lockBadge: {
+    position: 'absolute',
+    top: -5,
+    right: -5,
+    backgroundColor: '#fff',
+    borderRadius: 10,
+    width: 20,
+    height: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#9B59B6',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
   },
   viewBadge: {
     position: 'absolute',

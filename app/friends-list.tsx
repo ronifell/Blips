@@ -20,6 +20,7 @@ interface Friend {
   id: string;
   username: string;
   avatar_url: string | null;
+  is_verified?: boolean;
 }
 
 export default function FriendsListScreen() {
@@ -82,7 +83,7 @@ export default function FriendsListScreen() {
       // Get friend details
       const { data: friendsData, error: friendsError } = await supabase
         .from('users')
-        .select('id, username, avatar_url')
+        .select('id, username, avatar_url, is_verified')
         .in('id', friendIds);
 
       if (friendsError) {
@@ -118,7 +119,12 @@ export default function FriendsListScreen() {
           </View>
         )}
       </View>
-      <Text style={styles.friendUsername}>@{item.username}</Text>
+      <View style={styles.friendInfo}>
+        <Text style={styles.friendUsername}>@{item.username}</Text>
+        {item.is_verified && (
+          <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" style={styles.verifiedBadge} />
+        )}
+      </View>
     </TouchableOpacity>
   );
 
@@ -276,9 +282,17 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: 'bold',
   },
+  friendInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   friendUsername: {
     fontSize: 16,
     color: '#000',
     fontWeight: '500',
+  },
+  verifiedBadge: {
+    marginLeft: 2,
   },
 });

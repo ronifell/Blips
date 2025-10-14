@@ -8,6 +8,7 @@ import {
   Image,
   Alert,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
@@ -20,6 +21,7 @@ interface FriendRequest {
   sender: {
     username: string;
     avatar_url: string | null;
+    is_verified?: boolean;
   };
 }
 
@@ -41,7 +43,7 @@ export default function FriendRequestsScreen() {
         id,
         sender_id,
         created_at,
-        users!friend_requests_sender_id_fkey (username, avatar_url)
+        users!friend_requests_sender_id_fkey (username, avatar_url, is_verified)
       `)
       .eq('receiver_id', user.id)
       .eq('status', 'pending')
@@ -154,7 +156,12 @@ export default function FriendRequestsScreen() {
                   )}
                 </View>
                 <View>
-                  <Text style={styles.username}>{request.sender.username}</Text>
+                  <View style={styles.usernameContainer}>
+                    <Text style={styles.username}>{request.sender.username}</Text>
+                    {request.sender.is_verified && (
+                      <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" />
+                    )}
+                  </View>
                   <Text style={styles.timeAgo}>{getTimeAgo(request.created_at)}</Text>
                 </View>
               </TouchableOpacity>
@@ -249,11 +256,15 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: 'bold',
   },
+  usernameContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   username: {
     fontSize: 16,
     fontWeight: '600',
     color: '#333',
-    marginBottom: 2,
   },
   timeAgo: {
     fontSize: 13,

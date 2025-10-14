@@ -43,6 +43,7 @@ export default function BlipViewer() {
   const [signedVideoUrl, setSignedVideoUrl] = useState<string | null>(null);
   const [showComments, setShowComments] = useState(false);
   const [commentCount, setCommentCount] = useState(0);
+  const [blipVisibility, setBlipVisibility] = useState<string | null>(null);
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;
@@ -88,9 +89,14 @@ export default function BlipViewer() {
         const feet = Math.round(distanceMeters * 3.28084);
         setDistanceInFeet(feet);
 
-        // Load user avatar (before distance check so it shows on "too far" screen)
+        // Load user avatar and blip visibility (before distance check so it shows on "too far" screen)
         if (userId) {
           loadUserAvatar();
+        }
+
+        // Load blip visibility
+        if (blipId) {
+          loadBlipVisibility();
         }
 
         // Generate signed URL for secure video access
@@ -245,6 +251,18 @@ export default function BlipViewer() {
 
     if (data?.avatar_url) {
       setUserAvatar(data.avatar_url);
+    }
+  };
+
+  const loadBlipVisibility = async () => {
+    const { data } = await supabase
+      .from('blips')
+      .select('visibility')
+      .eq('id', blipId)
+      .single();
+
+    if (data?.visibility) {
+      setBlipVisibility(data.visibility);
     }
   };
 
@@ -559,6 +577,14 @@ export default function BlipViewer() {
         >
           <Text style={styles.closeButtonText}>✕</Text>
         </TouchableOpacity>
+
+        {/* Friends Only badge - top center */}
+        {blipVisibility === 'friends_only' && (
+          <View style={styles.friendsOnlyBadge}>
+            <Text style={styles.friendsOnlyIcon}>🔒</Text>
+            <Text style={styles.friendsOnlyText}>Friends Only</Text>
+          </View>
+        )}
 
         {/* User info - bottom left */}
         {username && userId && (
@@ -904,6 +930,32 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   distanceText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+  friendsOnlyBadge: {
+    position: 'absolute',
+    top: 110,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(155, 89, 182, 0.9)',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.3)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+  },
+  friendsOnlyIcon: {
+    fontSize: 14,
+  },
+  friendsOnlyText: {
     color: '#fff',
     fontSize: 14,
     fontWeight: 'bold',

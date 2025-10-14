@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Image } from 'expo-image';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
@@ -325,12 +326,19 @@ export default function NotificationsScreen() {
         </View>
 
         <View style={styles.notificationTextContainer}>
-          <Text style={styles.notificationText}>
-            <Text style={styles.username}>{item.user?.username}</Text>
-            {item.user?.is_verified && <Text style={styles.verifiedBadge}> ✓</Text>}{' '}
-            {getNotificationText(item)}{' '}
-            <Text style={styles.timeAgo}>{getTimeAgo(item.created_at)}</Text>
-          </Text>
+          <View style={styles.notificationTextRow}>
+            <Text style={styles.notificationText}>
+              <Text style={styles.username}>{item.user?.username}</Text>
+              {item.user?.is_verified && ' '}
+            </Text>
+            {item.user?.is_verified && (
+              <Ionicons name="checkmark-circle" size={14} color="#1DA1F2" style={styles.verifiedIcon} />
+            )}
+            <Text style={styles.notificationText}>
+              {' '}{getNotificationText(item)}{' '}
+              <Text style={styles.timeAgo}>{getTimeAgo(item.created_at)}</Text>
+            </Text>
+          </View>
         </View>
 
         {item.blip?.thumbnail_url && (
@@ -557,6 +565,11 @@ const styles = StyleSheet.create({
   notificationTextContainer: {
     flex: 1,
   },
+  notificationTextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+  },
   notificationText: {
     fontSize: 14,
     color: '#333',
@@ -566,10 +579,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#333',
   },
-  verifiedBadge: {
-    fontSize: 14,
-    color: '#1DA1F2',
-    fontWeight: 'bold',
+  verifiedIcon: {
+    marginLeft: 2,
+    marginRight: 2,
   },
   timeAgo: {
     color: '#999',
