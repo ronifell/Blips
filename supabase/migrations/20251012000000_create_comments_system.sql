@@ -109,21 +109,45 @@ RETURNS TRIGGER AS $$
 DECLARE
   blip_owner_id UUID;
   target_comment_id UUID;
+  top_level_comment_id UUID;
 BEGIN
   -- Get the blip owner
   IF TG_TABLE_NAME = 'blip_comment_likes' THEN
-    -- Owner liked a comment
-    SELECT b.user_id, c.id INTO blip_owner_id, target_comment_id
+    -- Owner liked a comment - need to find the blip owner and top-level comment
+    SELECT b.user_id, c.id, c.parent_comment_id
+    INTO blip_owner_id, target_comment_id, top_level_comment_id
     FROM blip_comments c
     JOIN blips b ON b.id = c.blip_id
     WHERE c.id = NEW.comment_id;
 
-    -- If liker is the blip owner, mark comment as owner-engaged
+    -- If liker is the blip owner, mark the top-level comment as owner-engaged
     IF NEW.user_id = blip_owner_id THEN
-      UPDATE blip_comments
-      SET is_owner_engaged = true
-      WHERE id = target_comment_id
-      AND parent_comment_id IS NULL; -- Only mark top-level comments
+      -- If this is already a top-level comment, mark it directly
+      IF top_level_comment_id IS NULL THEN
+        UPDATE blip_comments
+        SET is_owner_engaged = true
+        WHERE id = target_comment_id;
+      ELSE
+        -- This is a reply, find the top-level parent
+        WITH RECURSIVE comment_tree AS (
+          SELECT id, parent_comment_id
+          FROM blip_comments
+          WHERE id = target_comment_id
+
+          UNION ALL
+
+          SELECT c.id, c.parent_comment_id
+          FROM blip_comments c
+          JOIN comment_tree ct ON c.id = ct.parent_comment_id
+        )
+        UPDATE blip_comments
+        SET is_owner_engaged = true
+        WHERE id = (
+          SELECT id FROM comment_tree
+          WHERE parent_comment_id IS NULL
+          LIMIT 1
+        );
+      END IF;
     END IF;
 
   ELSIF TG_TABLE_NAME = 'blip_comments' AND NEW.parent_comment_id IS NOT NULL THEN
