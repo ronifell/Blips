@@ -1,6 +1,6 @@
 import { supabase } from '../supabase';
 import { logger } from '../utils/logger';
-import { sendBlipCommentNotification, sendCommentReplyNotification, sendCommentLikeNotification } from './notifications';
+import { sendBlipCommentNotification, sendCommentReplyNotification, sendCommentLikeNotification, sendOwnerEngagedNotification } from './notifications';
 
 export interface BlipComment {
   id: string;
@@ -82,35 +82,68 @@ export async function createComment(input: CreateCommentInput): Promise<BlipComm
 
     // Handle replies
     if (input.parent_comment_id) {
-      // Get the parent comment to find its author
+      // Get the parent comment to find its author and engagement status
       const { data: parentComment } = await supabase
         .from('blip_comments')
-        .select('user_id')
+        .select('user_id, is_owner_engaged')
         .eq('id', input.parent_comment_id)
         .single();
 
-      // If the commenter is the blip owner, mark parent as owner-engaged
-      if (blip && blip.user_id === user.id) {
-        await supabase
-          .from('blip_comments')
-          .update({ is_owner_engaged: true })
-          .eq('id', input.parent_comment_id);
-
-        logger.log('Marked parent comment as owner-engaged');
-      }
+      // Check if this reply is from the blip owner
+      const isOwnerReplying = blip && blip.user_id === user.id;
 
       // Send notification to the parent comment author (if not replying to own comment)
       if (parentComment && parentComment.user_id !== user.id) {
         try {
-          await sendCommentReplyNotification(
-            parentComment.user_id,
-            commenterUsername,
-            input.blip_id,
-            data.id
-          );
-          logger.log('Sent comment reply notification');
+          // If owner is replying and this is the first owner engagement, send consolidated notification
+          if (isOwnerReplying && !parentComment.is_owner_engaged) {
+            // Check if owner has also liked this comment
+            const { data: ownerLike } = await supabase
+              .from('blip_comment_likes')
+              .select('id')
+              .eq('comment_id', input.parent_comment_id)
+              .eq('user_id', user.id)
+              .maybeSingle();
+
+            // Get blip owner username
+            const { data: ownerData } = await supabase
+              .from('users')
+              .select('username')
+              .eq('id', user.id)
+              .single();
+
+            const actionType = ownerLike ? 'liked_and_replied' : 'replied';
+
+            // Create database record for notification
+            await createOwnerEngagedNotificationRecord(
+              parentComment.user_id,
+              input.blip_id,
+              input.parent_comment_id,
+              user.id,
+              actionType
+            );
+
+            // Send push notification
+            await sendOwnerEngagedNotification(
+              parentComment.user_id,
+              ownerData?.username || commenterUsername,
+              input.blip_id,
+              input.parent_comment_id,
+              actionType
+            );
+            logger.log('Sent owner-engaged notification (reply)');
+          } else if (!isOwnerReplying) {
+            // Not the owner, send regular reply notification
+            await sendCommentReplyNotification(
+              parentComment.user_id,
+              commenterUsername,
+              input.blip_id,
+              data.id
+            );
+            logger.log('Sent comment reply notification');
+          }
         } catch (error) {
-          logger.error('Error sending comment reply notification:', error);
+          logger.error('Error sending reply notification:', error);
           // Don't throw - notification failure shouldn't break comment creation
         }
       }
@@ -470,10 +503,10 @@ export async function toggleCommentLike(commentId: string): Promise<boolean> {
 
       // Send notification to comment owner
       try {
-        // Get comment details to find the owner and blip
+        // Get comment details including owner-engaged status and top-level comment ID
         const { data: commentData } = await supabase
           .from('blip_comments')
-          .select('user_id, blip_id')
+          .select('user_id, blip_id, is_owner_engaged, parent_comment_id')
           .eq('id', commentId)
           .single();
 
@@ -486,12 +519,73 @@ export async function toggleCommentLike(commentId: string): Promise<boolean> {
 
         // Don't send notification if liking own comment
         if (commentData && commentData.user_id !== user.id && likerData) {
-          await sendCommentLikeNotification(
-            commentData.user_id,
-            likerData.username,
-            commentData.blip_id,
-            commentId
-          );
+          // Get blip owner to check if liker is the owner
+          const { data: blipData } = await supabase
+            .from('blips')
+            .select('user_id')
+            .eq('id', commentData.blip_id)
+            .single();
+
+          const isOwnerLiking = blipData && blipData.user_id === user.id;
+
+          // For top-level comments: check is_owner_engaged directly
+          // For replies: we need to find the top-level parent and check its is_owner_engaged
+          let topLevelCommentId = commentId;
+          let topLevelIsOwnerEngaged = commentData.is_owner_engaged;
+
+          if (commentData.parent_comment_id) {
+            // This is a reply, find the top-level comment
+            const { data: topLevelComment } = await supabase
+              .from('blip_comments')
+              .select('id, is_owner_engaged')
+              .eq('id', commentData.parent_comment_id)
+              .single();
+
+            if (topLevelComment) {
+              topLevelCommentId = topLevelComment.id;
+              topLevelIsOwnerEngaged = topLevelComment.is_owner_engaged;
+            }
+          }
+
+          // If owner is liking and this is the first owner engagement, send consolidated notification
+          if (isOwnerLiking && !topLevelIsOwnerEngaged) {
+            // Check if owner has also replied to this comment thread
+            const { data: ownerReply } = await supabase
+              .from('blip_comments')
+              .select('id')
+              .eq('parent_comment_id', topLevelCommentId)
+              .eq('user_id', user.id)
+              .maybeSingle();
+
+            const actionType = ownerReply ? 'liked_and_replied' : 'liked';
+
+            // Create database record for notification
+            await createOwnerEngagedNotificationRecord(
+              commentData.user_id,
+              commentData.blip_id,
+              topLevelCommentId,
+              user.id,
+              actionType
+            );
+
+            // Send push notification
+            await sendOwnerEngagedNotification(
+              commentData.user_id,
+              likerData.username,
+              commentData.blip_id,
+              topLevelCommentId,
+              actionType
+            );
+            logger.log('Sent owner-engaged notification (like)');
+          } else if (!isOwnerLiking) {
+            // Not the owner, send regular like notification
+            await sendCommentLikeNotification(
+              commentData.user_id,
+              likerData.username,
+              commentData.blip_id,
+              commentId
+            );
+          }
         }
       } catch (error) {
         logger.error('Error sending comment like notification:', error);
@@ -532,6 +626,35 @@ export async function deleteComment(commentId: string): Promise<boolean> {
   } catch (error) {
     logger.error('Error in deleteComment:', error);
     return false;
+  }
+}
+
+/**
+ * Create an owner-engaged notification record in the database
+ */
+async function createOwnerEngagedNotificationRecord(
+  userId: string, // Comment author
+  blipId: string,
+  commentId: string, // Top-level comment ID
+  ownerId: string, // Blip owner
+  actionType: 'liked' | 'replied' | 'liked_and_replied'
+): Promise<void> {
+  try {
+    await supabase
+      .from('owner_engaged_notifications')
+      .insert({
+        user_id: userId,
+        blip_id: blipId,
+        comment_id: commentId,
+        owner_id: ownerId,
+        action_type: actionType,
+      });
+    logger.log('Created owner-engaged notification record');
+  } catch (error: any) {
+    // Ignore duplicate key errors (UNIQUE constraint violation)
+    if (error?.code !== '23505') {
+      logger.error('Error creating owner-engaged notification record:', error);
+    }
   }
 }
 

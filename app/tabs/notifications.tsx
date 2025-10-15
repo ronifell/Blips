@@ -19,7 +19,7 @@ import { EmptyState } from '@/components/EmptyState';
 
 interface Notification {
   id: string;
-  type: 'like' | 'follow' | 'friend_request' | 'upload' | 'comment' | 'comment_reply' | 'comment_like';
+  type: 'like' | 'follow' | 'friend_request' | 'upload' | 'comment' | 'comment_reply' | 'comment_like' | 'owner_engaged';
   user_id: string;
   blip_id?: string;
   comment_id?: string;
@@ -35,6 +35,7 @@ interface Notification {
   };
   friend_request_id?: string;
   comment_content?: string;
+  action_type?: 'liked' | 'replied' | 'liked_and_replied'; // For owner_engaged notifications
 }
 
 export default function NotificationsScreen() {
@@ -274,6 +275,42 @@ export default function NotificationsScreen() {
         });
       });
 
+      // Get owner-engaged notifications
+      const { data: ownerEngagedNotifs, error: ownerEngagedError } = await supabase
+        .from('owner_engaged_notifications')
+        .select(`
+          id,
+          created_at,
+          owner_id,
+          blip_id,
+          comment_id,
+          action_type,
+          users!owner_engaged_notifications_owner_id_fkey (username, avatar_url, is_verified),
+          blips (thumbnail_url, video_url)
+        `)
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(20);
+
+      if (ownerEngagedError) {
+        logger.error('Error fetching owner-engaged notifications:', ownerEngagedError);
+      }
+
+      // Add owner-engaged notifications
+      ownerEngagedNotifs?.forEach((notif: any) => {
+        allNotifications.push({
+          id: notif.id,
+          type: 'owner_engaged',
+          user_id: notif.owner_id,
+          blip_id: notif.blip_id,
+          comment_id: notif.comment_id,
+          created_at: notif.created_at,
+          user: notif.users,
+          blip: notif.blips,
+          action_type: notif.action_type,
+        });
+      });
+
       // Sort by verified status first, then by date
       // Verified users appear at the top within the same time period
       allNotifications.sort((a, b) => {
@@ -346,6 +383,13 @@ export default function NotificationsScreen() {
         return `replied: "${notification.comment_content?.substring(0, 50)}${(notification.comment_content?.length || 0) > 50 ? '...' : ''}"`;
       case 'comment_like':
         return 'liked your comment.';
+      case 'owner_engaged':
+        const actionText = notification.action_type === 'liked_and_replied'
+          ? 'liked and replied to'
+          : notification.action_type === 'liked'
+          ? 'liked'
+          : 'replied to';
+        return `${actionText} your comment. You can now interact with this blip from anywhere.`;
       default:
         return '';
     }
@@ -355,7 +399,18 @@ export default function NotificationsScreen() {
     <TouchableOpacity
       style={styles.notificationItem}
       onPress={() => {
-        if ((item.type === 'like' || item.type === 'comment' || item.type === 'comment_reply' || item.type === 'comment_like') && item.blip_id) {
+        if (item.type === 'owner_engaged' && item.blip_id && item.comment_id) {
+          // Navigate to blip with remote access params
+          router.push({
+            pathname: '/blip/viewer',
+            params: {
+              blipId: item.blip_id,
+              videoUrl: item.blip?.video_url,
+              isRemoteAccess: 'true',
+              initialCommentId: item.comment_id,
+            },
+          });
+        } else if ((item.type === 'like' || item.type === 'comment' || item.type === 'comment_reply' || item.type === 'comment_like') && item.blip_id) {
           router.push({
             pathname: '/blip/viewer',
             params: {

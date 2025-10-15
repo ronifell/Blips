@@ -209,3 +209,40 @@ export async function sendCommentLikeNotification(
     }
   );
 }
+
+/**
+ * Send consolidated notification when blip owner engages with a comment
+ * (likes and/or replies), enabling remote access
+ */
+export async function sendOwnerEngagedNotification(
+  commentOwnerUserId: string,
+  blipOwnerUsername: string,
+  blipId: string,
+  commentId: string,
+  actionType: 'liked' | 'replied' | 'liked_and_replied'
+): Promise<void> {
+  let actionText = '';
+  switch (actionType) {
+    case 'liked':
+      actionText = 'liked';
+      break;
+    case 'replied':
+      actionText = 'replied to';
+      break;
+    case 'liked_and_replied':
+      actionText = 'liked and replied to';
+      break;
+  }
+
+  await sendPushNotification(
+    commentOwnerUserId,
+    '🎉 Owner Engaged!',
+    `@${blipOwnerUsername} ${actionText} your comment. You can now interact with this blip from anywhere.`,
+    {
+      type: 'owner_engaged',
+      blipId,
+      commentId,
+      isRemoteAccess: true,
+    }
+  );
+}
