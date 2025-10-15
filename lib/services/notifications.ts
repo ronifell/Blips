@@ -188,3 +188,24 @@ export async function sendCommentReplyNotification(
     }
   );
 }
+
+/**
+ * Send notification when someone likes a comment
+ */
+export async function sendCommentLikeNotification(
+  commentOwnerUserId: string,
+  likerUsername: string,
+  blipId: string,
+  commentId: string
+): Promise<void> {
+  await sendPushNotification(
+    commentOwnerUserId,
+    '❤️ Comment Liked!',
+    `${likerUsername} liked your comment`,
+    {
+      type: 'comment_like',
+      blipId,
+      commentId,
+    }
+  );
+}

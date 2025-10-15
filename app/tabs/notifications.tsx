@@ -19,7 +19,7 @@ import { EmptyState } from '@/components/EmptyState';
 
 interface Notification {
   id: string;
-  type: 'like' | 'follow' | 'friend_request' | 'upload' | 'comment' | 'comment_reply';
+  type: 'like' | 'follow' | 'friend_request' | 'upload' | 'comment' | 'comment_reply' | 'comment_like';
   user_id: string;
   blip_id?: string;
   comment_id?: string;
@@ -230,6 +230,50 @@ export default function NotificationsScreen() {
         });
       });
 
+      // Get comment likes (likes on user's comments)
+      const userCommentIds = await getUserCommentIds();
+      let commentLikes = null;
+      if (userCommentIds.length > 0) {
+        const { data: commentLikesData, error: commentLikesError } = await supabase
+          .from('blip_comment_likes')
+          .select(`
+            id,
+            created_at,
+            user_id,
+            comment_id,
+            users (username, avatar_url, is_verified),
+            blip_comments!blip_comment_likes_comment_id_fkey (
+              blip_id,
+              content,
+              blips!blip_comments_blip_id_fkey (thumbnail_url, video_url)
+            )
+          `)
+          .in('comment_id', userCommentIds)
+          .order('created_at', { ascending: false })
+          .limit(20);
+
+        if (commentLikesError) {
+          logger.error('Error fetching comment likes:', commentLikesError);
+        } else {
+          commentLikes = commentLikesData;
+        }
+      }
+
+      // Add comment like notifications
+      commentLikes?.forEach((commentLike: any) => {
+        allNotifications.push({
+          id: commentLike.id,
+          type: 'comment_like',
+          user_id: commentLike.user_id,
+          blip_id: commentLike.blip_comments?.blip_id,
+          comment_id: commentLike.comment_id,
+          created_at: commentLike.created_at,
+          user: commentLike.users,
+          blip: commentLike.blip_comments?.blips,
+          comment_content: commentLike.blip_comments?.content,
+        });
+      });
+
       // Sort by verified status first, then by date
       // Verified users appear at the top within the same time period
       allNotifications.sort((a, b) => {
@@ -264,6 +308,17 @@ export default function NotificationsScreen() {
     return data?.map(b => b.id) || [];
   };
 
+  const getUserCommentIds = async () => {
+    if (!user) return [];
+
+    const { data } = await supabase
+      .from('blip_comments')
+      .select('id')
+      .eq('user_id', user.id);
+
+    return data?.map(c => c.id) || [];
+  };
+
   const getTimeAgo = (dateString: string) => {
     const date = new Date(dateString);
     const now = new Date();
@@ -289,6 +344,8 @@ export default function NotificationsScreen() {
         return `commented: "${notification.comment_content?.substring(0, 50)}${(notification.comment_content?.length || 0) > 50 ? '...' : ''}"`;
       case 'comment_reply':
         return `replied: "${notification.comment_content?.substring(0, 50)}${(notification.comment_content?.length || 0) > 50 ? '...' : ''}"`;
+      case 'comment_like':
+        return 'liked your comment.';
       default:
         return '';
     }
@@ -298,7 +355,7 @@ export default function NotificationsScreen() {
     <TouchableOpacity
       style={styles.notificationItem}
       onPress={() => {
-        if ((item.type === 'like' || item.type === 'comment' || item.type === 'comment_reply') && item.blip_id) {
+        if ((item.type === 'like' || item.type === 'comment' || item.type === 'comment_reply' || item.type === 'comment_like') && item.blip_id) {
           router.push({
             pathname: '/blip/viewer',
             params: {

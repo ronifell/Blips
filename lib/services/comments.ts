@@ -1,6 +1,6 @@
 import { supabase } from '../supabase';
 import { logger } from '../utils/logger';
-import { sendBlipCommentNotification, sendCommentReplyNotification } from './notifications';
+import { sendBlipCommentNotification, sendCommentReplyNotification, sendCommentLikeNotification } from './notifications';
 
 export interface BlipComment {
   id: string;
@@ -466,6 +466,36 @@ export async function toggleCommentLike(commentId: string): Promise<boolean> {
       if (insertError) {
         logger.error('Error inserting like:', insertError);
         throw insertError;
+      }
+
+      // Send notification to comment owner
+      try {
+        // Get comment details to find the owner and blip
+        const { data: commentData } = await supabase
+          .from('blip_comments')
+          .select('user_id, blip_id')
+          .eq('id', commentId)
+          .single();
+
+        // Get liker's username
+        const { data: likerData } = await supabase
+          .from('users')
+          .select('username')
+          .eq('id', user.id)
+          .single();
+
+        // Don't send notification if liking own comment
+        if (commentData && commentData.user_id !== user.id && likerData) {
+          await sendCommentLikeNotification(
+            commentData.user_id,
+            likerData.username,
+            commentData.blip_id,
+            commentId
+          );
+        }
+      } catch (error) {
+        logger.error('Error sending comment like notification:', error);
+        // Don't throw - notification failure shouldn't break the like
       }
 
       return true; // Liked
