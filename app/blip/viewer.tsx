@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { View, StyleSheet, TouchableOpacity, Text, Image, Alert, ActionSheetIOS, Platform, Modal, TextInput, ScrollView, ActivityIndicator, KeyboardAvoidingView } from 'react-native';
 import { Video, ResizeMode } from 'expo-av';
+import { BlurView } from 'expo-blur';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { incrementBlipViews, toggleLike, getBlipLikes, deleteBlip, updateBlip } from '../../lib/services/blips';
 import { supabase } from '../../lib/supabase';
@@ -12,6 +13,7 @@ import { logger } from '@/lib/utils/logger';
 import { generateSignedUrl, extractFilePath } from '../../lib/services/storage';
 import CommentsBottomSheet from '../../components/CommentsBottomSheet';
 import { getBlipCommentCount } from '../../lib/services/comments';
+import { formatBlipTime } from '@/lib/utils/time';
 
 export default function BlipViewer() {
   const router = useRouter();
@@ -26,6 +28,9 @@ export default function BlipViewer() {
   const username = params.username as string;
   const blipLatitude = parseFloat(params.blipLatitude as string);
   const blipLongitude = parseFloat(params.blipLongitude as string);
+  const isRemoteAccess = params.isRemoteAccess === 'true';
+  const initialCommentId = params.initialCommentId as string;
+  const createdAt = params.createdAt as string;
 
   const [likeCount, setLikeCount] = useState(0);
   const [isLiked, setIsLiked] = useState(false);
@@ -120,8 +125,8 @@ export default function BlipViewer() {
           ? `${(feet / 5280).toFixed(1)} miles`
           : `${feet}ft`;
 
-        // Only check distance if it's NOT the user's own blip AND user is NOT an admin
-        if (!isOwnBlip && !isAdmin && feet > 100) {
+        // Only check distance if it's NOT the user's own blip AND user is NOT an admin AND NOT remote access
+        if (!isOwnBlip && !isAdmin && !isRemoteAccess && feet > 100) {
           setCanView(false);
           Alert.alert(
             'Too Far Away',
@@ -147,8 +152,8 @@ export default function BlipViewer() {
         // Data loaded successfully
         setIsLoading(false);
 
-        // Start watching location for continuous updates (only if not own blip AND not admin)
-        if (!isOwnBlip && !isAdmin) {
+        // Start watching location for continuous updates (only if not own blip AND not admin AND not remote access)
+        if (!isOwnBlip && !isAdmin && !isRemoteAccess) {
           locationSubscription = await Location.watchPositionAsync(
             {
               accuracy: Location.Accuracy.Low, // Low accuracy sufficient for 100ft distance check
@@ -529,15 +534,27 @@ export default function BlipViewer() {
   return (
     <View style={styles.container}>
       {canView && signedVideoUrl && (
-        <Video
-          ref={videoRef}
-          source={{ uri: signedVideoUrl }}
-          style={styles.video}
-          useNativeControls
-          resizeMode={ResizeMode.CONTAIN}
-          shouldPlay
-          isLooping
-        />
+        <>
+          <Video
+            ref={videoRef}
+            source={{ uri: signedVideoUrl }}
+            style={styles.video}
+            useNativeControls
+            resizeMode={ResizeMode.CONTAIN}
+            shouldPlay
+            isLooping
+            isMuted={isRemoteAccess}
+          />
+          {isRemoteAccess && (
+            <BlurView intensity={80} style={styles.blurOverlay} tint="dark">
+              <View style={styles.remoteAccessBadge}>
+                <Text style={styles.remoteAccessIcon}>🔒</Text>
+                <Text style={styles.remoteAccessText}>Remote Access</Text>
+                <Text style={styles.remoteAccessSubtext}>Owner granted you access to interact</Text>
+              </View>
+            </BlurView>
+          )}
+        </>
       )}
 
       <View style={styles.overlay}>
@@ -604,7 +621,12 @@ export default function BlipViewer() {
                 </Text>
               )}
             </View>
-            <Text style={styles.username}>@{username}</Text>
+            <View style={styles.userInfoText}>
+              <Text style={styles.username}>@{username}</Text>
+              {createdAt && (
+                <Text style={styles.timestamp}>{formatBlipTime(createdAt)}</Text>
+              )}
+            </View>
           </TouchableOpacity>
         )}
 
@@ -738,6 +760,8 @@ export default function BlipViewer() {
         blipOwnerId={userId}
         blipLatitude={blipLatitude}
         blipLongitude={blipLongitude}
+        isRemoteAccess={isRemoteAccess}
+        initialCommentId={initialCommentId}
       />
     </View>
   );
@@ -782,6 +806,39 @@ const styles = StyleSheet.create({
   },
   video: {
     flex: 1,
+  },
+  blurOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  remoteAccessBadge: {
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    paddingHorizontal: 24,
+    paddingVertical: 20,
+    borderRadius: 16,
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  remoteAccessIcon: {
+    fontSize: 32,
+    marginBottom: 4,
+  },
+  remoteAccessText: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
+  remoteAccessSubtext: {
+    color: 'rgba(255, 255, 255, 0.8)',
+    fontSize: 14,
+    textAlign: 'center',
   },
   overlay: {
     position: 'absolute',
@@ -880,10 +937,21 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: 'bold',
   },
+  userInfoText: {
+    gap: 2,
+  },
   username: {
     color: '#fff',
     fontSize: 16,
     fontWeight: 'bold',
+    textShadowColor: 'rgba(0, 0, 0, 0.75)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  timestamp: {
+    color: 'rgba(255, 255, 255, 0.8)',
+    fontSize: 13,
+    fontWeight: '500',
     textShadowColor: 'rgba(0, 0, 0, 0.75)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,

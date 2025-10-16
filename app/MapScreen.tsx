@@ -15,6 +15,7 @@ import { useNotificationListener } from '../lib/hooks/useNotificationListener';
 import NotificationBanner from '../components/NotificationBanner';
 import { logger } from '@/lib/utils/logger';
 import { EmptyState } from '@/components/EmptyState';
+import { formatBlipTime } from '@/lib/utils/time';
 
 // Helper to get environment variables (works in both dev and production)
 const getGoogleMapsApiKey = (): string => {
@@ -290,6 +291,7 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFrien
 // ClusterBlipItem component for modal list
 function ClusterBlipItem({ blip, onPress, likeCount }: { blip: BlipWithDistance; onPress: () => void; likeCount?: number }) {
   const [userData, setUserData] = useState<{ username: string; avatar_url: string | null } | null>(null);
+  const [commentCount, setCommentCount] = useState<number>(0);
 
   useEffect(() => {
     loadUserData();
@@ -297,6 +299,7 @@ function ClusterBlipItem({ blip, onPress, likeCount }: { blip: BlipWithDistance;
 
   const loadUserData = async () => {
     try {
+      // Load user data
       const { data } = await supabase
         .from('users')
         .select('username, avatar_url')
@@ -306,6 +309,14 @@ function ClusterBlipItem({ blip, onPress, likeCount }: { blip: BlipWithDistance;
       if (data) {
         setUserData(data);
       }
+
+      // Load comment count for this blip
+      const { count } = await supabase
+        .from('blip_comments')
+        .select('*', { count: 'exact', head: true })
+        .eq('blip_id', blip.id);
+
+      setCommentCount(count || 0);
     } catch (error) {
       logger.error('Error loading user data:', error);
     }
@@ -331,23 +342,17 @@ function ClusterBlipItem({ blip, onPress, likeCount }: { blip: BlipWithDistance;
       <View style={styles.clusterBlipInfo}>
         <Text style={styles.clusterBlipUsername}>@{userData?.username || 'Loading...'}</Text>
         <View style={styles.clusterBlipMeta}>
-          <Ionicons name="location-outline" size={14} color="#666" />
-          <Text style={styles.clusterBlipDistance}>
-            {(() => {
-              const feet = Math.round(blip.distance_meters * 3.28084);
-              if (feet >= 5280) {
-                const miles = (feet / 5280).toFixed(1);
-                return `${miles}mi`;
-              }
-              return `${feet}ft`;
-            })()}
-          </Text>
-          <Text style={styles.clusterBlipDot}> • </Text>
           <Ionicons name="eye-outline" size={14} color="#666" />
           <Text style={styles.clusterBlipViews}> {blip.views_count}</Text>
           <Text style={styles.clusterBlipDot}> • </Text>
           <Ionicons name="heart-outline" size={14} color="#FF6B9D" />
           <Text style={styles.clusterBlipLikes}> {likeCount}</Text>
+          <Text style={styles.clusterBlipDot}> • </Text>
+          <Ionicons name="chatbubble-outline" size={14} color="#5B7FFF" />
+          <Text style={styles.clusterBlipComments}> {commentCount}</Text>
+          <Text style={styles.clusterBlipDot}> • </Text>
+          <Ionicons name="time-outline" size={14} color="#666" />
+          <Text style={styles.clusterBlipDistance}> {formatBlipTime(blip.created_at)}</Text>
         </View>
       </View>
       <MaterialCommunityIcons name="chevron-right" size={24} color="#999" />
@@ -454,6 +459,7 @@ export default function MapScreen() {
   const [clusterSortBy, setClusterSortBy] = useState<'likes' | 'newest' | 'oldest' | 'views'>('likes');
   const mapRegionDebounceRef = useRef<NodeJS.Timeout | null>(null);
   const isInitialLoadRef = useRef(true);
+  const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
 
   // Set activeFilter to 'Filter' when navigating with filterUserId param
   useEffect(() => {
@@ -497,21 +503,24 @@ export default function MapScreen() {
           accuracy: Location.Accuracy.High,
         });
 
-        logger.log('Current location:', currentLocation.coords);
+        logger.log('📍 Current location from GPS:', currentLocation.coords.latitude, currentLocation.coords.longitude);
 
-        // DEV OVERRIDE: Use test location for Simulator (Ventura/Santa Barbara area)
-        // Comment this out for production or when testing actual device location
-        const useTestLocation = __DEV__ && currentLocation.coords.latitude === 37.785834;
+        // DEV OVERRIDE: Always use test location in dev mode
+        // This ensures consistent testing location in the simulator
+        const useTestLocation = __DEV__;
         if (useTestLocation) {
-          logger.log('📍 Using test location override for Simulator');
+          logger.log('📍 DEV MODE: Overriding GPS location with test coordinates');
+          logger.log('📍 Original:', currentLocation.coords.latitude, currentLocation.coords.longitude);
           currentLocation = {
             ...currentLocation,
             coords: {
               ...currentLocation.coords,
-              latitude: 34.261741489788,
-              longitude: -119.232647295308,
+              // San Francisco coordinates (where your test blips are located)
+              latitude: 37.7749,
+              longitude: -122.4194,
             },
           };
+          logger.log('📍 Override to:', currentLocation.coords.latitude, currentLocation.coords.longitude);
         }
 
         const newLocation = {
@@ -522,12 +531,16 @@ export default function MapScreen() {
         };
 
         setLocation(newLocation);
+        setUserLocation({ latitude: currentLocation.coords.latitude, longitude: currentLocation.coords.longitude });
 
         // Fetch nearby blips
         await fetchNearbyBlips(
           currentLocation.coords.latitude,
           currentLocation.coords.longitude
         );
+
+        // Note: Distance recalculation will happen in fetchNearbyBlips callback
+        // or when user clicks on a blip (using userLocation state)
 
         // Load user avatar
         if (user) {
@@ -554,56 +567,62 @@ export default function MapScreen() {
         }
 
         // Start watching location for continuous updates with optimized settings
-        let lastDistanceCalcTime = 0;
-        const DISTANCE_CALC_DEBOUNCE = 2000; // Debounce distance calculations to every 2 seconds
+        // SKIP location watcher in dev mode when using test location
+        if (!useTestLocation) {
+          let lastDistanceCalcTime = 0;
+          const DISTANCE_CALC_DEBOUNCE = 2000; // Debounce distance calculations to every 2 seconds
 
-        locationSubscription = await Location.watchPositionAsync(
-          {
-            accuracy: Location.Accuracy.Balanced,
-            timeInterval: 30000, // Update every 30 seconds for better battery life (was 10s)
-            distanceInterval: 100, // Or when user moves 100 meters (was 50m)
-          },
-          (newPosition) => {
-            const updatedLocation = {
-              latitude: newPosition.coords.latitude,
-              longitude: newPosition.coords.longitude,
-              latitudeDelta: 0.01,
-              longitudeDelta: 0.01,
-            };
+          locationSubscription = await Location.watchPositionAsync(
+            {
+              accuracy: Location.Accuracy.Balanced,
+              timeInterval: 30000, // Update every 30 seconds for better battery life (was 10s)
+              distanceInterval: 100, // Or when user moves 100 meters (was 50m)
+            },
+            (newPosition) => {
+              const updatedLocation = {
+                latitude: newPosition.coords.latitude,
+                longitude: newPosition.coords.longitude,
+                latitudeDelta: 0.01,
+                longitudeDelta: 0.01,
+              };
 
-            setLocation(updatedLocation);
+              setLocation(updatedLocation);
+              setUserLocation({ latitude: newPosition.coords.latitude, longitude: newPosition.coords.longitude });
 
-            // Debounce distance calculations to reduce CPU usage
-            const now = Date.now();
-            if (now - lastDistanceCalcTime < DISTANCE_CALC_DEBOUNCE) {
-              return;
-            }
-            lastDistanceCalcTime = now;
+              // Debounce distance calculations to reduce CPU usage
+              const now = Date.now();
+              if (now - lastDistanceCalcTime < DISTANCE_CALC_DEBOUNCE) {
+                return;
+              }
+              lastDistanceCalcTime = now;
 
-            // Recalculate distances for all blips
-            setBlips(currentBlips => {
-              return currentBlips.map(blip => {
-                // Calculate distance using Haversine formula
-                const R = 6371e3; // Earth's radius in meters
-                const φ1 = (newPosition.coords.latitude * Math.PI) / 180;
-                const φ2 = (blip.latitude * Math.PI) / 180;
-                const Δφ = ((blip.latitude - newPosition.coords.latitude) * Math.PI) / 180;
-                const Δλ = ((blip.longitude - newPosition.coords.longitude) * Math.PI) / 180;
+              // Recalculate distances for all blips
+              setBlips(currentBlips => {
+                return currentBlips.map(blip => {
+                  // Calculate distance using Haversine formula
+                  const R = 6371e3; // Earth's radius in meters
+                  const φ1 = (newPosition.coords.latitude * Math.PI) / 180;
+                  const φ2 = (blip.latitude * Math.PI) / 180;
+                  const Δφ = ((blip.latitude - newPosition.coords.latitude) * Math.PI) / 180;
+                  const Δλ = ((blip.longitude - newPosition.coords.longitude) * Math.PI) / 180;
 
-                const a =
-                  Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
-                  Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
-                const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-                const distance_meters = R * c;
+                  const a =
+                    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+                    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+                  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+                  const distance_meters = R * c;
 
-                return {
-                  ...blip,
-                  distance_meters,
-                };
+                  return {
+                    ...blip,
+                    distance_meters,
+                  };
+                });
               });
-            });
-          }
-        );
+            }
+          );
+        } else {
+          logger.log('📍 Skipping location watcher in dev mode (using test location)');
+        }
       } catch (error) {
         logger.error('Error getting location:', error);
         setErrorMsg('Failed to get current location');
@@ -1220,8 +1239,22 @@ export default function MapScreen() {
       logger.log('📍 Not zoomed in, getting current location...');
 
       // Get current location
-      const currentLocation = await Location.getCurrentPositionAsync({});
+      let currentLocation = await Location.getCurrentPositionAsync({});
       logger.log('📍 Got location:', currentLocation.coords.latitude, currentLocation.coords.longitude);
+
+      // DEV OVERRIDE: Always use test location in dev mode
+      if (__DEV__) {
+        logger.log('📍 DEV MODE: Using test location for Drop Blip');
+        currentLocation = {
+          ...currentLocation,
+          coords: {
+            ...currentLocation.coords,
+            // San Francisco coordinates
+            latitude: 37.7749,
+            longitude: -122.4194,
+          },
+        };
+      }
 
       // Update location state
       const newLocation = {
@@ -1231,6 +1264,7 @@ export default function MapScreen() {
         longitudeDelta: 0.0005,
       };
       setLocation(newLocation);
+      setUserLocation({ latitude: currentLocation.coords.latitude, longitude: currentLocation.coords.longitude });
 
       logger.log('🔍 Animating to very close zoom...');
       // Zoom in very close to user's exact location
@@ -1254,16 +1288,16 @@ export default function MapScreen() {
     // Get current location
     let currentLocation = await Location.getCurrentPositionAsync({});
 
-    // DEV OVERRIDE: Use test location for Simulator
-    const useTestLocation = __DEV__ && currentLocation.coords.latitude === 37.785834;
-    if (useTestLocation) {
-      logger.log('📍 Using test location override for Home button');
+    // DEV OVERRIDE: Always use test location in dev mode
+    if (__DEV__) {
+      logger.log('📍 DEV MODE: Using test location for Home button');
       currentLocation = {
         ...currentLocation,
         coords: {
           ...currentLocation.coords,
-          latitude: 34.261741489788,
-          longitude: -119.232647295308,
+          // San Francisco coordinates
+          latitude: 37.7749,
+          longitude: -122.4194,
         },
       };
     }
@@ -1277,6 +1311,7 @@ export default function MapScreen() {
 
     // Update location state
     setLocation(newLocation);
+    setUserLocation({ latitude: currentLocation.coords.latitude, longitude: currentLocation.coords.longitude });
 
     // Zoom to current location
     mapRef.current.animateToRegion(newLocation, 400);
@@ -1299,17 +1334,36 @@ export default function MapScreen() {
       .eq('id', blip.user_id)
       .single();
 
+    // Recalculate distance using current location (handles test location override)
+    let distance = blip.distance_meters;
+    if (location && userLocation) {
+      const R = 6371e3; // Earth's radius in meters
+      const φ1 = (userLocation.latitude * Math.PI) / 180;
+      const φ2 = (blip.latitude * Math.PI) / 180;
+      const Δφ = ((blip.latitude - userLocation.latitude) * Math.PI) / 180;
+      const Δλ = ((blip.longitude - userLocation.longitude) * Math.PI) / 180;
+
+      const a =
+        Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+        Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      distance = R * c;
+
+      logger.log('📍 Recalculated distance for blip viewer:', distance, 'meters');
+    }
+
     router.push({
       pathname: '/blip/viewer',
       params: {
         blipId: blip.id,
         videoUrl: blip.video_url,
-        distance: blip.distance_meters.toString(),
+        distance: distance.toString(),
         viewCount: blip.views_count.toString(),
         userId: userData?.id || '',
         username: userData?.username || '',
         blipLatitude: blip.latitude.toString(),
         blipLongitude: blip.longitude.toString(),
+        createdAt: blip.created_at,
       },
     });
   };
@@ -1347,7 +1401,7 @@ export default function MapScreen() {
         style={styles.map}
         provider={PROVIDER_GOOGLE}
         initialRegion={location}
-        showsUserLocation={true}
+        showsUserLocation={!__DEV__}
         showsMyLocationButton={false}
         onRegionChangeComplete={(region) => {
           setMapRegion(region);
@@ -1358,8 +1412,18 @@ export default function MapScreen() {
           }
 
           mapRegionDebounceRef.current = setTimeout(() => {
-            logger.log('🗺️ [MapView] Map region changed, fetching blips at:', region.latitude, region.longitude);
-            fetchNearbyBlips(region.latitude, region.longitude);
+            // DEV OVERRIDE: Always use test location in dev mode
+            let fetchLat = region.latitude;
+            let fetchLng = region.longitude;
+            if (__DEV__) {
+              logger.log('📍 DEV MODE: Using test location for region change');
+              // San Francisco coordinates
+              fetchLat = 37.7749;
+              fetchLng = -122.4194;
+            }
+
+            logger.log('🗺️ [MapView] Map region changed, fetching blips at:', fetchLat, fetchLng);
+            fetchNearbyBlips(fetchLat, fetchLng);
           }, 1000); // 1 second debounce
         }}
         onPress={() => {
@@ -1425,6 +1489,19 @@ export default function MapScreen() {
             />
           </Marker>
         ))}
+
+        {/* Custom user location marker (only in dev mode) */}
+        {__DEV__ && userLocation && (
+          <Marker
+            coordinate={userLocation}
+            anchor={{ x: 0.5, y: 0.5 }}
+          >
+            <View style={styles.userLocationMarker}>
+              <View style={styles.userLocationDot} />
+              <View style={styles.userLocationRing} />
+            </View>
+          </Marker>
+        )}
       </MapView>
 
       {/* Top Bar */}
@@ -2533,6 +2610,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#666',
   },
+  clusterBlipComments: {
+    fontSize: 13,
+    color: '#666',
+  },
   modalFilterContainer: {
     paddingHorizontal: 20,
     paddingVertical: 12,
@@ -2565,5 +2646,33 @@ const styles = StyleSheet.create({
   },
   modalFilterButtonTextActive: {
     color: '#fff',
+  },
+  // User Location Marker (custom blue dot for dev mode)
+  userLocationMarker: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  userLocationDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: '#4285F4',
+    borderWidth: 2,
+    borderColor: '#fff',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 3,
+  },
+  userLocationRing: {
+    position: 'absolute',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(66, 133, 244, 0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(66, 133, 244, 0.5)',
   },
 });

@@ -115,7 +115,14 @@ export default function CommentsBottomSheet({
     setIsLoading(true);
     try {
       const loadedComments = await getBlipComments(blipId, activeFilter);
-      setComments(loadedComments);
+
+      // Filter comments for remote access - only show user's thread
+      if (isRemoteAccess && initialCommentId && !isOwner) {
+        const userThread = loadedComments.find(c => c.id === initialCommentId);
+        setComments(userThread ? [userThread] : []);
+      } else {
+        setComments(loadedComments);
+      }
     } catch (error) {
       logger.error('Error loading comments:', error);
       Alert.alert('Error', 'Failed to load comments');
@@ -244,12 +251,15 @@ export default function CommentsBottomSheet({
             <Text style={styles.actionCount}>{item.likes_count || 0}</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.actionButton}
-            onPress={() => setReplyingTo(item)}
-          >
-            <Text style={styles.actionText}>Reply</Text>
-          </TouchableOpacity>
+          {/* Hide reply button on user's own comments */}
+          {!isCommentOwner && (
+            <TouchableOpacity
+              style={styles.actionButton}
+              onPress={() => setReplyingTo(item)}
+            >
+              <Text style={styles.actionText}>Reply</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Replies */}

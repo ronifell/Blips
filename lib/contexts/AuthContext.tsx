@@ -83,7 +83,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       sessionRefreshInProgressRef.current = true;
       logger.log('🔄 [AuthContext] Refreshing session...');
 
-      const { data: { session: refreshedSession }, error } = await supabase.auth.refreshSession();
+      // Add timeout to prevent indefinite hanging (10 second timeout)
+      const refreshPromise = supabase.auth.refreshSession();
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Session refresh timeout')), 10000)
+      );
+
+      const { data: { session: refreshedSession }, error } = await Promise.race([
+        refreshPromise,
+        timeoutPromise
+      ]).catch((err) => {
+        if (err.message === 'Session refresh timeout') {
+          logger.warn('⏱️ [AuthContext] Session refresh timed out after 10s');
+        }
+        throw err;
+      });
 
       if (!isMountedRef.current) {
         logger.log('⚠️ [AuthContext] Component unmounted during refresh, aborting');
@@ -219,15 +233,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   /**
-   * Refresh session when app comes to foreground
+   * Refresh session when app comes to foreground (non-blocking)
    */
   useEffect(() => {
     const subscription = AppState.addEventListener('change', async (nextAppState: AppStateStatus) => {
       if (!isMountedRef.current) return;
 
       if (appState.current.match(/inactive|background/) && nextAppState === 'active') {
-        logger.log('🔐 [AuthContext] App came to foreground, refreshing session...');
-        await refreshSession();
+        logger.log('🔐 [AuthContext] App came to foreground, refreshing session in background...');
+        // Don't await - let app continue loading while refresh happens in background
+        refreshSession().catch((error) => {
+          logger.warn('⚠️ [AuthContext] Background session refresh failed, continuing with existing session:', error.message);
+          // App will continue to work with existing session
+        });
       }
       appState.current = nextAppState;
     });

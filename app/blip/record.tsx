@@ -6,6 +6,8 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import * as Location from 'expo-location';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
+import * as MediaLibrary from 'expo-media-library';
+import { Ionicons } from '@expo/vector-icons';
 import { uploadVideo } from '../../lib/services/storage';
 import { createBlip } from '../../lib/services/blips';
 import { supabase } from '../../lib/supabase';
@@ -18,6 +20,7 @@ export default function RecordScreen() {
   const [videoUri, setVideoUri] = useState<string | null>(null);
   const [recordingTime, setRecordingTime] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [facing, setFacing] = useState<'back' | 'front'>('back');
   const [zoom, setZoom] = useState(0);
   const [selectedPrivacy, setSelectedPrivacy] = useState<'public' | 'friends_only' | null>(null);
@@ -412,6 +415,44 @@ export default function RecordScreen() {
     setFacing(current => (current === 'back' ? 'front' : 'back'));
   };
 
+  const handleSaveVideo = async () => {
+    if (!videoUri) return;
+
+    setIsSaving(true);
+
+    try {
+      // Request media library permissions
+      const { status } = await MediaLibrary.requestPermissionsAsync();
+
+      if (status !== 'granted') {
+        Alert.alert(
+          'Permission Required',
+          'Please grant permission to save videos to your camera roll.'
+        );
+        setIsSaving(false);
+        return;
+      }
+
+      // Save video to camera roll
+      const asset = await MediaLibrary.createAssetAsync(videoUri);
+
+      // Success haptic feedback
+      try {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (error) {
+        // Haptics may not be available on all devices
+      }
+
+      Alert.alert('Success', 'Video saved to your camera roll!');
+      logger.log('Video saved to camera roll:', asset.uri);
+    } catch (error) {
+      logger.error('Error saving video:', error);
+      Alert.alert('Save Failed', 'Failed to save video to camera roll. Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   if (videoUri) {
     return (
       <View style={styles.container}>
@@ -432,6 +473,19 @@ export default function RecordScreen() {
           disabled={isUploading}
         >
           <Text style={styles.backButtonText}>← Back</Text>
+        </TouchableOpacity>
+
+        {/* Save to Camera Roll Button */}
+        <TouchableOpacity
+          style={styles.saveButton}
+          onPress={handleSaveVideo}
+          disabled={isSaving || isUploading}
+        >
+          {isSaving ? (
+            <ActivityIndicator color="#fff" size="small" />
+          ) : (
+            <Ionicons name="download-outline" size={24} color="#fff" />
+          )}
         </TouchableOpacity>
 
         {/* Privacy Selection Buttons */}
@@ -658,6 +712,17 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: 'bold',
+  },
+  saveButton: {
+    position: 'absolute',
+    top: 60,
+    right: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   previewControls: {
     position: 'absolute',
