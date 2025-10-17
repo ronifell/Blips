@@ -535,6 +535,30 @@ export default function MapScreen() {
     }
   }, [filterUserId, filterUsername, filterCategoryId, filterCategoryName, showSavedBlips]);
 
+  // Handle focus on specific blip from notification
+  useEffect(() => {
+    const focusBlipId = params.focusBlipId as string;
+    if (focusBlipId && mapRef.current) {
+      // Find the blip in the list
+      const targetBlip = blips.find(b => b.id === focusBlipId);
+
+      if (targetBlip) {
+        logger.log('🎯 Focusing on blip:', focusBlipId);
+
+        // Animate map to blip location with zoom
+        mapRef.current.animateToRegion({
+          latitude: targetBlip.latitude,
+          longitude: targetBlip.longitude,
+          latitudeDelta: 0.005, // Zoomed in view
+          longitudeDelta: 0.005,
+        }, 1000); // 1 second animation
+
+        // Set as selected blip to show details
+        setSelectedBlip(targetBlip);
+      }
+    }
+  }, [params.focusBlipId, blips]);
+
   // Load saved blips IDs when showSavedBlips is true
   useEffect(() => {
     const loadSavedBlipIds = async () => {
