@@ -7,6 +7,8 @@ import {
   FlatList,
   RefreshControl,
   ActivityIndicator,
+  Alert,
+  Animated,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
@@ -18,10 +20,12 @@ import {
   declineMessageRequest,
   getTotalUnreadCount,
   subscribeToConversations,
+  deleteConversation,
   Conversation,
 } from '../../lib/services/messages';
 import { logger } from '@/lib/utils/logger';
 import { EmptyState } from '@/components/EmptyState';
+import Swipeable from 'react-native-gesture-handler/Swipeable';
 
 type TabType = 'messages' | 'requests';
 
@@ -100,6 +104,28 @@ export default function MessagesScreen() {
     }
   };
 
+  const handleDeleteConversation = (conversationId: string, username: string) => {
+    Alert.alert(
+      'Delete Conversation',
+      `Delete conversation with ${username}? This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const success = await deleteConversation(conversationId);
+            if (success) {
+              loadConversations();
+            } else {
+              Alert.alert('Error', 'Failed to delete conversation');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const getTimeAgo = (dateString: string) => {
     const date = new Date(dateString);
     const now = new Date();
@@ -115,68 +141,103 @@ export default function MessagesScreen() {
     return date.toLocaleDateString();
   };
 
+  const renderRightActions = (
+    progress: Animated.AnimatedInterpolation<number>,
+    dragX: Animated.AnimatedInterpolation<number>,
+    item: Conversation
+  ) => {
+    const trans = dragX.interpolate({
+      inputRange: [-100, 0],
+      outputRange: [0, 100],
+      extrapolate: 'clamp',
+    });
+
+    return (
+      <Animated.View
+        style={[
+          styles.swipeableDeleteContainer,
+          {
+            transform: [{ translateX: trans }],
+          },
+        ]}
+      >
+        <TouchableOpacity
+          style={styles.deleteAction}
+          onPress={() => handleDeleteConversation(item.id, item.other_user?.username || 'Unknown')}
+        >
+          <Ionicons name="trash-outline" size={24} color="#fff" />
+        </TouchableOpacity>
+      </Animated.View>
+    );
+  };
+
   const renderConversation = ({ item }: { item: Conversation }) => {
     const isUnread = (item.unread_count || 0) > 0;
     const isFromUser = item.last_message?.sender_id === user?.id;
 
     return (
-      <TouchableOpacity
-        style={styles.conversationItem}
-        onPress={() =>
-          router.push({
-            pathname: '/messages/conversation',
-            params: {
-              conversationId: item.id,
-              userId: item.other_user?.id,
-              username: item.other_user?.username,
-            },
-          })
-        }
+      <Swipeable
+        renderRightActions={(progress, dragX) => renderRightActions(progress, dragX, item)}
+        overshootRight={false}
       >
-        <View style={styles.avatar}>
-          {item.other_user?.avatar_url ? (
-            <Image
-              source={{ uri: item.other_user.avatar_url }}
-              style={styles.avatarImage}
-            />
-          ) : (
-            <Text style={styles.avatarText}>
-              {item.other_user?.username?.charAt(0).toUpperCase() || '?'}
-            </Text>
-          )}
-        </View>
-
-        <View style={styles.conversationContent}>
-          <View style={styles.conversationHeader}>
-            <View style={styles.usernameContainer}>
-              <Text style={[styles.username, isUnread && styles.unreadUsername]}>
-                {item.other_user?.username}
+        <TouchableOpacity
+          style={styles.conversationItem}
+          onPress={() =>
+            router.push({
+              pathname: '/messages/conversation',
+              params: {
+                conversationId: item.id,
+                userId: item.other_user?.id,
+                username: item.other_user?.username,
+              },
+            })
+          }
+        >
+          <View style={styles.avatar}>
+            {item.other_user?.avatar_url ? (
+              <Image
+                source={{ uri: item.other_user.avatar_url }}
+                style={styles.avatarImage}
+              />
+            ) : (
+              <Text style={styles.avatarText}>
+                {item.other_user?.username?.charAt(0).toUpperCase() || '?'}
               </Text>
-              {item.other_user?.is_verified && (
-                <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" />
-              )}
-            </View>
-            <Text style={styles.timeAgo}>
-              {item.last_message_at ? getTimeAgo(item.last_message_at) : ''}
-            </Text>
-          </View>
-
-          <View style={styles.messagePreview}>
-            <Text
-              style={[styles.messageText, isUnread && styles.unreadMessageText]}
-              numberOfLines={1}
-            >
-              {isFromUser ? 'You: ' : ''}
-              {item.last_message?.content || 'Say hi!'}
-            </Text>
-            {isUnread && (
-              <View style={styles.unreadBadge}>
-                <Text style={styles.unreadBadgeText}>{item.unread_count}</Text>
-              </View>
             )}
           </View>
-        </View>
-      </TouchableOpacity>
+
+          <View style={styles.conversationContent}>
+            <View style={styles.conversationHeader}>
+              <View style={styles.usernameContainer}>
+                <Text style={[styles.username, isUnread && styles.unreadUsername]}>
+                  {item.other_user?.username}
+                </Text>
+                {item.other_user?.is_verified && (
+                  <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" />
+                )}
+              </View>
+              <Text style={styles.timeAgo}>
+                {item.last_message_at ? getTimeAgo(item.last_message_at) : ''}
+              </Text>
+            </View>
+
+            <View style={styles.messagePreview}>
+              <Text
+                style={[styles.messageText, isUnread && styles.unreadMessageText]}
+                numberOfLines={1}
+              >
+                {isFromUser ? 'You: ' : ''}
+                {item.last_message?.content || 'Say hi!'}
+              </Text>
+              {isUnread && (
+                <View style={styles.unreadBadge}>
+                  <Text style={styles.unreadBadgeText}>{item.unread_count}</Text>
+                </View>
+              )}
+            </View>
+          </View>
+        </TouchableOpacity>
+      </Swipeable>
     );
   };
 
@@ -527,5 +588,16 @@ const styles = StyleSheet.create({
   },
   emptyStateContainer: {
     minHeight: 400,
+  },
+  swipeableDeleteContainer: {
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+  },
+  deleteAction: {
+    backgroundColor: '#FF6B9D',
+    justifyContent: 'center',
+    alignItems: 'center',
+    width: 80,
+    height: '100%',
   },
 });

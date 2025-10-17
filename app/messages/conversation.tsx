@@ -10,6 +10,7 @@ import {
   Platform,
   Image,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -20,6 +21,7 @@ import {
   sendMessage,
   markMessagesAsRead,
   subscribeToMessages,
+  deleteConversation,
   Message,
 } from '../../lib/services/messages';
 import { logger } from '@/lib/utils/logger';
@@ -147,6 +149,28 @@ export default function ConversationScreen() {
     }
   };
 
+  const handleDeleteConversation = () => {
+    Alert.alert(
+      'Delete Conversation',
+      'Are you sure you want to delete this conversation? This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const success = await deleteConversation(params.conversationId);
+            if (success) {
+              router.back();
+            } else {
+              Alert.alert('Error', 'Failed to delete conversation');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const getTimeDisplay = (dateString: string) => {
     const date = new Date(dateString);
     const now = new Date();
@@ -247,7 +271,12 @@ export default function ConversationScreen() {
             )}
           </View>
         </TouchableOpacity>
-        <View style={styles.placeholder} />
+        <TouchableOpacity
+          style={styles.deleteButton}
+          onPress={handleDeleteConversation}
+        >
+          <Ionicons name="trash-outline" size={22} color="#FF6B9D" />
+        </TouchableOpacity>
       </View>
 
       {/* Messages List */}
@@ -373,6 +402,12 @@ const styles = StyleSheet.create({
   placeholder: {
     width: 40,
   },
+  deleteButton: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
@@ -426,7 +461,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingTop: 12,
+    paddingBottom: Platform.OS === 'ios' ? 34 : 12,
     backgroundColor: '#fff',
     borderTopWidth: 1,
     borderTopColor: '#E0E0E0',
