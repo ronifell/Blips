@@ -36,6 +36,7 @@ export default function BlipViewer() {
   const isRemoteAccess = params.isRemoteAccess === 'true';
   const initialCommentId = params.initialCommentId as string;
   const createdAt = params.createdAt as string;
+  const openComments = params.openComments === 'true';
 
   const [likeCount, setLikeCount] = useState(0);
   const [isLiked, setIsLiked] = useState(false);
@@ -59,6 +60,7 @@ export default function BlipViewer() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [currentCategoryId, setCurrentCategoryId] = useState<string | null>(null);
   const [isSaved, setIsSaved] = useState(false);
+  const [blipOwnerId, setBlipOwnerId] = useState<string | null>(null);
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;
@@ -69,8 +71,26 @@ export default function BlipViewer() {
         setIsLoading(true);
         setLoadError(null);
 
+        // Fetch blip owner ID from database if not provided in params
+        let ownerId = userId;
+        if (!ownerId || ownerId === '' || ownerId === 'undefined') {
+          const { data: blipData } = await supabase
+            .from('blips')
+            .select('user_id')
+            .eq('id', blipId)
+            .single();
+
+          if (blipData) {
+            ownerId = blipData.user_id;
+          }
+        }
+
+        if (isMounted) {
+          setBlipOwnerId(ownerId);
+        }
+
         // Check if this is the user's own blip
-        const isOwnBlip = user?.id === userId;
+        const isOwnBlip = user?.id === ownerId;
 
         // Get initial location
         const currentLocation = await Location.getCurrentPositionAsync({
@@ -167,6 +187,11 @@ export default function BlipViewer() {
 
         // Data loaded successfully
         setIsLoading(false);
+
+        // Auto-open comments if navigating from comment notification
+        if (openComments) {
+          setShowComments(true);
+        }
 
         // Start watching location for continuous updates (only if not own blip AND not admin AND not remote access)
         if (!isOwnBlip && !isAdmin && !isRemoteAccess) {
@@ -1054,7 +1079,7 @@ export default function BlipViewer() {
           loadCommentCount(); // Reload count when closing
         }}
         blipId={blipId}
-        blipOwnerId={userId}
+        blipOwnerId={blipOwnerId}
         blipLatitude={blipLatitude}
         blipLongitude={blipLongitude}
         isRemoteAccess={isRemoteAccess}

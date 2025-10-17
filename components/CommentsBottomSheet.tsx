@@ -227,8 +227,8 @@ export default function CommentsBottomSheet({
             </View>
           </View>
 
-          {/* Delete button for own comments */}
-          {isCommentOwner && (
+          {/* Delete button for own comments OR blip owner */}
+          {(isCommentOwner || isOwner) && (
             <TouchableOpacity
               style={styles.deleteButton}
               onPress={() => handleDeleteComment(item.id)}
@@ -293,7 +293,8 @@ export default function CommentsBottomSheet({
                       </View>
                     </View>
 
-                    {isReplyOwner && (
+                    {/* Delete button for own replies OR blip owner */}
+                    {(isReplyOwner || isOwner) && (
                       <TouchableOpacity
                         style={styles.deleteButton}
                         onPress={() => handleDeleteComment(reply.id)}

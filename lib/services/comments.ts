@@ -602,6 +602,7 @@ export async function toggleCommentLike(commentId: string): Promise<boolean> {
 
 /**
  * Delete a comment (and all its replies)
+ * Can be deleted by: comment owner OR blip owner
  */
 export async function deleteComment(commentId: string): Promise<boolean> {
   try {
@@ -611,11 +612,39 @@ export async function deleteComment(commentId: string): Promise<boolean> {
       throw new Error('User not authenticated');
     }
 
+    // Get the comment details to check blip ownership
+    const { data: comment } = await supabase
+      .from('blip_comments')
+      .select('id, user_id, blip_id')
+      .eq('id', commentId)
+      .single();
+
+    if (!comment) {
+      throw new Error('Comment not found');
+    }
+
+    // Check if user is the comment owner
+    const isCommentOwner = comment.user_id === user.id;
+
+    // Check if user is the blip owner
+    const { data: blip } = await supabase
+      .from('blips')
+      .select('user_id')
+      .eq('id', comment.blip_id)
+      .single();
+
+    const isBlipOwner = blip && blip.user_id === user.id;
+
+    // Only allow deletion if user is comment owner OR blip owner
+    if (!isCommentOwner && !isBlipOwner) {
+      throw new Error('Not authorized to delete this comment');
+    }
+
+    // Delete the comment (no user_id filter so blip owner can delete)
     const { error } = await supabase
       .from('blip_comments')
       .delete()
-      .eq('id', commentId)
-      .eq('user_id', user.id); // Only owner can delete
+      .eq('id', commentId);
 
     if (error) {
       logger.error('Error deleting comment:', error);

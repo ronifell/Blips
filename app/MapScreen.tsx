@@ -1464,7 +1464,7 @@ export default function MapScreen() {
         videoUrl: blip.video_url,
         distance: distance.toString(),
         viewCount: blip.views_count.toString(),
-        userId: userData?.id || '',
+        userId: blip.user_id, // Use blip.user_id directly instead of userData?.id
         username: userData?.username || '',
         blipLatitude: blip.latitude.toString(),
         blipLongitude: blip.longitude.toString(),

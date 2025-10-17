@@ -410,7 +410,18 @@ export default function NotificationsScreen() {
               initialCommentId: item.comment_id,
             },
           });
-        } else if ((item.type === 'like' || item.type === 'comment' || item.type === 'comment_reply' || item.type === 'comment_like') && item.blip_id) {
+        } else if ((item.type === 'comment' || item.type === 'comment_reply' || item.type === 'comment_like') && item.blip_id) {
+          // Comment notifications - auto-open comments section
+          router.push({
+            pathname: '/blip/viewer',
+            params: {
+              blipId: item.blip_id,
+              videoUrl: item.blip?.video_url,
+              openComments: 'true',
+            },
+          });
+        } else if (item.type === 'like' && item.blip_id) {
+          // Like notifications - just navigate to blip
           router.push({
             pathname: '/blip/viewer',
             params: {
