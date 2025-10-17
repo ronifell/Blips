@@ -842,6 +842,8 @@ export default function MapScreen() {
   useEffect(() => {
     if (!user) return;
 
+    logger.log('🔔 [Realtime] Setting up badge count subscriptions for user:', user.id);
+
     // Subscribe to all notification-related tables for real-time badge updates
     const notificationsChannel = supabase
       .channel('badge_updates')
@@ -852,7 +854,8 @@ export default function MapScreen() {
           schema: 'public',
           table: 'messages',
         },
-        () => {
+        (payload) => {
+          logger.log('🔔 [Realtime] Messages table changed:', payload);
           loadUnreadCount();
         }
       )
@@ -863,7 +866,8 @@ export default function MapScreen() {
           schema: 'public',
           table: 'conversations',
         },
-        () => {
+        (payload) => {
+          logger.log('🔔 [Realtime] Conversations table changed:', payload);
           loadUnreadCount();
         }
       )
@@ -874,7 +878,8 @@ export default function MapScreen() {
           schema: 'public',
           table: 'blip_likes',
         },
-        () => {
+        (payload) => {
+          logger.log('🔔 [Realtime] Blip_likes table changed:', payload);
           loadUnreadCount();
         }
       )
@@ -885,7 +890,8 @@ export default function MapScreen() {
           schema: 'public',
           table: 'followers',
         },
-        () => {
+        (payload) => {
+          logger.log('🔔 [Realtime] Followers table changed:', payload);
           loadUnreadCount();
         }
       )
@@ -896,7 +902,8 @@ export default function MapScreen() {
           schema: 'public',
           table: 'friend_requests',
         },
-        () => {
+        (payload) => {
+          logger.log('🔔 [Realtime] Friend_requests table changed:', payload);
           loadUnreadCount();
         }
       )
@@ -907,13 +914,17 @@ export default function MapScreen() {
           schema: 'public',
           table: 'blip_comments',
         },
-        () => {
+        (payload) => {
+          logger.log('🔔 [Realtime] Blip_comments table changed:', payload);
           loadUnreadCount();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        logger.log('🔔 [Realtime] Subscription status:', status);
+      });
 
     return () => {
+      logger.log('🔔 [Realtime] Cleaning up badge count subscriptions');
       notificationsChannel.unsubscribe();
     };
   }, [user]);
