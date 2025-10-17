@@ -22,6 +22,7 @@ import BottomNav, { NavTab } from '@/components/BottomNav';
 import MapHeader from '@/components/MapHeader';
 import { LinearGradient } from 'expo-linear-gradient';
 import { updateUserLocation } from '../lib/services/notifications';
+import { getUnreadCounts } from '../lib/services/notifications_optimized';
 
 // Helper to get environment variables (works in both dev and production)
 const getGoogleMapsApiKey = (): string => {
@@ -837,13 +838,13 @@ export default function MapScreen() {
     setupSubscriptions();
   }, [user]);
 
-  // Subscribe to real-time updates for message count
+  // Subscribe to real-time updates for badge counts
   useEffect(() => {
     if (!user) return;
 
-    // Subscribe to messages and conversations for real-time unread count updates
-    const messagesChannel = supabase
-      .channel('messages_updates')
+    // Subscribe to all notification-related tables for real-time badge updates
+    const notificationsChannel = supabase
+      .channel('badge_updates')
       .on(
         'postgres_changes',
         {
@@ -852,7 +853,6 @@ export default function MapScreen() {
           table: 'messages',
         },
         () => {
-          // Reload unread count when any message is inserted or updated
           loadUnreadCount();
         }
       )
@@ -864,14 +864,57 @@ export default function MapScreen() {
           table: 'conversations',
         },
         () => {
-          // Reload when conversations are created or updated
+          loadUnreadCount();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'blip_likes',
+        },
+        () => {
+          loadUnreadCount();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'followers',
+        },
+        () => {
+          loadUnreadCount();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'friend_requests',
+        },
+        () => {
+          loadUnreadCount();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'blip_comments',
+        },
+        () => {
           loadUnreadCount();
         }
       )
       .subscribe();
 
     return () => {
-      messagesChannel.unsubscribe();
+      notificationsChannel.unsubscribe();
     };
   }, [user]);
 
@@ -1112,96 +1155,9 @@ export default function MapScreen() {
     if (!user) return;
 
     try {
-      // Get last viewed timestamp
-      let lastViewedAt = '1970-01-01T00:00:00Z';
-      try {
-        const { data: viewData } = await supabase
-          .from('notification_views')
-          .select('last_viewed_at')
-          .eq('user_id', user.id)
-          .maybeSingle();
-
-        lastViewedAt = viewData?.last_viewed_at || '1970-01-01T00:00:00Z';
-      } catch (error: any) {
-        // Table might not exist yet, use default timestamp
-        if (error?.code !== '42P01') {
-          logger.error('Error loading notification views:', error);
-        }
-      }
-
-      // Get user's blip IDs for like notifications
-      const { data: userBlips } = await supabase
-        .from('blips')
-        .select('id')
-        .eq('user_id', user.id);
-
-      const blipIds = userBlips?.map(b => b.id) || [];
-
-      // Get likes count on user's blips (only new ones since last view)
-      let likesCount = 0;
-      if (blipIds.length > 0) {
-        const { count } = await supabase
-          .from('blip_likes')
-          .select('*', { count: 'exact', head: true })
-          .in('blip_id', blipIds)
-          .neq('user_id', user.id)
-          .gt('created_at', lastViewedAt);
-
-        likesCount = count || 0;
-      }
-
-      // Get followers count (only new ones since last view)
-      const { count: followersCount } = await supabase
-        .from('followers')
-        .select('*', { count: 'exact', head: true })
-        .eq('following_id', user.id)
-        .gt('created_at', lastViewedAt);
-
-      // Get friend requests count
-      const { count: friendCount } = await supabase
-        .from('friend_requests')
-        .select('*', { count: 'exact', head: true })
-        .eq('receiver_id', user.id)
-        .eq('status', 'pending');
-
-      // Get user's conversations to count unread messages
-      const { data: participantData } = await supabase
-        .from('conversation_participants')
-        .select('conversation_id')
-        .eq('user_id', user.id);
-
-      let conversationsWithUnreadMessages = 0;
-      if (participantData && participantData.length > 0) {
-        const conversationIds = participantData.map(p => p.conversation_id);
-
-        // Get distinct conversations with unread messages
-        const { data: unreadConversations } = await supabase
-          .from('messages')
-          .select('conversation_id')
-          .in('conversation_id', conversationIds)
-          .eq('is_read', false)
-          .neq('sender_id', user.id);
-
-        // Count unique conversation IDs with unread messages
-        const uniqueConversations = new Set(unreadConversations?.map(m => m.conversation_id) || []);
-        conversationsWithUnreadMessages = uniqueConversations.size;
-      }
-
-      // Get comments count on user's blips (only new ones since last view)
-      let commentsCount = 0;
-      if (blipIds.length > 0) {
-        const { count } = await supabase
-          .from('blip_comments')
-          .select('*', { count: 'exact', head: true })
-          .in('blip_id', blipIds)
-          .neq('user_id', user.id)
-          .gt('created_at', lastViewedAt);
-
-        commentsCount = count || 0;
-      }
-
-      setUnreadCount(likesCount + (followersCount || 0) + (friendCount || 0) + commentsCount);
-      setUnreadMessagesCount(conversationsWithUnreadMessages);
+      const { notifications, messages } = await getUnreadCounts(user.id);
+      setUnreadCount(notifications);
+      setUnreadMessagesCount(messages);
     } catch (error) {
       logger.error('Error loading unread count:', error);
     }
@@ -1828,6 +1784,8 @@ export default function MapScreen() {
         onCameraPress={() => router.push('/blip/record')}
         userAvatarUrl={userAvatar}
         username={username}
+        notificationCount={unreadCount}
+        messageCount={unreadMessagesCount}
       />
 
       {/* Loading Overlay - Disabled to prevent blocking UI while driving */}
