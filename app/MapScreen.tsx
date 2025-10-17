@@ -21,6 +21,7 @@ import SearchBar from '@/components/SearchBar';
 import BottomNav, { NavTab } from '@/components/BottomNav';
 import MapHeader from '@/components/MapHeader';
 import { LinearGradient } from 'expo-linear-gradient';
+import { updateUserLocation } from '../lib/services/notifications';
 
 // Helper to get environment variables (works in both dev and production)
 const getGoogleMapsApiKey = (): string => {
@@ -618,6 +619,11 @@ export default function MapScreen() {
         setLocation(newLocation);
         setUserLocation({ latitude: currentLocation.coords.latitude, longitude: currentLocation.coords.longitude });
 
+        // Track user's location for nearby friend notifications
+        if (user) {
+          await updateUserLocation(user.id, currentLocation.coords.latitude, currentLocation.coords.longitude);
+        }
+
         // Fetch nearby blips
         await fetchNearbyBlips(
           currentLocation.coords.latitude,
@@ -680,6 +686,11 @@ export default function MapScreen() {
 
               setLocation(updatedLocation);
               setUserLocation({ latitude: newPosition.coords.latitude, longitude: newPosition.coords.longitude });
+
+              // Track user's location for nearby friend notifications
+              if (user) {
+                updateUserLocation(user.id, newPosition.coords.latitude, newPosition.coords.longitude);
+              }
 
               // Debounce distance calculations to reduce CPU usage
               const now = Date.now();

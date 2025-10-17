@@ -1,6 +1,6 @@
 import { supabase } from '../supabase';
 import { Blip, BlipWithDistance, CreateBlipInput, UpdateBlipInput } from '../types/database';
-import { sendBlipLikeNotification } from './notifications';
+import { sendBlipLikeNotification, notifyNearbyFriendsOfNewBlip } from './notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { logger } from '../utils/logger';
@@ -72,6 +72,28 @@ export async function createBlip(input: CreateBlipInput): Promise<Blip | null> {
     if (error) {
       logger.error('Error creating blip:', error);
       throw error;
+    }
+
+    // Notify nearby friends about the new blip
+    try {
+      const { data: userData } = await supabase
+        .from('users')
+        .select('username')
+        .eq('id', user.id)
+        .single();
+
+      if (userData && data) {
+        await notifyNearbyFriendsOfNewBlip(
+          user.id,
+          userData.username,
+          data.id,
+          input.latitude,
+          input.longitude
+        );
+      }
+    } catch (notifError) {
+      logger.error('Error sending nearby friend notifications:', notifError);
+      // Don't fail blip creation if notification fails
     }
 
     return data;

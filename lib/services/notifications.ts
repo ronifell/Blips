@@ -246,3 +246,125 @@ export async function sendOwnerEngagedNotification(
     }
   );
 }
+
+/**
+ * Update user's last known location
+ * Called when user views map or drops a blip
+ */
+export async function updateUserLocation(
+  userId: string,
+  latitude: number,
+  longitude: number
+): Promise<void> {
+  try {
+    await supabase
+      .from('users')
+      .update({
+        last_known_lat: latitude,
+        last_known_lon: longitude,
+        last_location_update: new Date().toISOString(),
+      })
+      .eq('id', userId);
+
+    logger.log('📍 Updated user location');
+  } catch (error) {
+    logger.error('Error updating user location:', error);
+  }
+}
+
+/**
+ * Calculate distance between two coordinates using Haversine formula
+ * Returns distance in miles
+ */
+function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 3958.8; // Earth's radius in miles
+  const φ1 = (lat1 * Math.PI) / 180;
+  const φ2 = (lat2 * Math.PI) / 180;
+  const Δφ = ((lat2 - lat1) * Math.PI) / 180;
+  const Δλ = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a =
+    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+  return R * c; // Distance in miles
+}
+
+/**
+ * Send notifications to friends who are nearby when a blip is created
+ */
+export async function notifyNearbyFriendsOfNewBlip(
+  blipCreatorId: string,
+  blipCreatorUsername: string,
+  blipId: string,
+  blipLat: number,
+  blipLon: number
+): Promise<void> {
+  try {
+    // Get user's friends
+    const { data: friendRequests } = await supabase
+      .from('friend_requests')
+      .select('sender_id, receiver_id')
+      .eq('status', 'accepted')
+      .or(`sender_id.eq.${blipCreatorId},receiver_id.eq.${blipCreatorId}`);
+
+    if (!friendRequests || friendRequests.length === 0) {
+      logger.log('No friends to notify');
+      return;
+    }
+
+    // Extract friend IDs
+    const friendIds = friendRequests.map(req =>
+      req.sender_id === blipCreatorId ? req.receiver_id : req.sender_id
+    );
+
+    // Get friends' last known locations (only recent ones - within last 4 hours)
+    const fourHoursAgo = new Date();
+    fourHoursAgo.setHours(fourHoursAgo.getHours() - 4);
+
+    const { data: friendLocations } = await supabase
+      .from('users')
+      .select('id, username, last_known_lat, last_known_lon, last_location_update')
+      .in('id', friendIds)
+      .not('last_known_lat', 'is', null)
+      .not('last_known_lon', 'is', null)
+      .gte('last_location_update', fourHoursAgo.toISOString());
+
+    if (!friendLocations || friendLocations.length === 0) {
+      logger.log('No friends with recent location data');
+      return;
+    }
+
+    // Find friends within 5 miles and send notifications
+    let notificationsSent = 0;
+    for (const friend of friendLocations) {
+      const distance = calculateDistance(
+        blipLat,
+        blipLon,
+        friend.last_known_lat!,
+        friend.last_known_lon!
+      );
+
+      if (distance <= 5) {
+        await sendPushNotification(
+          friend.id,
+          '📍 Friend dropped a blip nearby!',
+          `@${blipCreatorUsername} just dropped a blip ${distance.toFixed(1)} miles from you`,
+          {
+            type: 'nearby_friend_blip',
+            blipId,
+            creatorUsername: blipCreatorUsername,
+            distance: distance.toFixed(1),
+          }
+        );
+        notificationsSent++;
+      }
+    }
+
+    logger.log(`✅ Sent ${notificationsSent} nearby friend notifications`);
+  } catch (error) {
+    logger.error('Error notifying nearby friends:', error);
+    // Don't throw - notification failure shouldn't break blip creation
+  }
+}
