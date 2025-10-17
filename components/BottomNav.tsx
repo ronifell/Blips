@@ -13,9 +13,11 @@ interface BottomNavProps {
   onCameraPress: () => void;
   userAvatarUrl?: string | null;
   username?: string;
+  notificationCount?: number;
+  messageCount?: number;
 }
 
-export default function BottomNav({ currentTab, onTabChange, onCameraPress, userAvatarUrl, username }: BottomNavProps) {
+export default function BottomNav({ currentTab, onTabChange, onCameraPress, userAvatarUrl, username, notificationCount = 0, messageCount = 0 }: BottomNavProps) {
   const insets = useSafeAreaInsets();
   const handlePress = async (tab: NavTab) => {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -57,6 +59,13 @@ export default function BottomNav({ currentTab, onTabChange, onCameraPress, user
               size={28}
               color="#fff"
             />
+            {messageCount > 0 && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>
+                  {messageCount > 99 ? '99+' : messageCount}
+                </Text>
+              </View>
+            )}
           </View>
           <Text style={styles.tabLabel}>Explore</Text>
         </TouchableOpacity>
@@ -82,6 +91,13 @@ export default function BottomNav({ currentTab, onTabChange, onCameraPress, user
               size={28}
               color="#fff"
             />
+            {notificationCount > 0 && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>
+                  {notificationCount > 99 ? '99+' : notificationCount}
+                </Text>
+              </View>
+            )}
           </View>
           <Text style={styles.tabLabel}>People</Text>
         </TouchableOpacity>
@@ -198,6 +214,25 @@ const styles = StyleSheet.create({
   avatarText: {
     fontSize: 12,
     color: '#fff',
+    fontWeight: 'bold',
+  },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    right: -8,
+    backgroundColor: '#FF6B9D',
+    borderRadius: 10,
+    minWidth: 18,
+    height: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 5,
+    borderWidth: 2,
+    borderColor: '#000',
+  },
+  badgeText: {
+    color: '#fff',
+    fontSize: 10,
     fontWeight: 'bold',
   },
 });
