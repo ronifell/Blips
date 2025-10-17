@@ -4,8 +4,15 @@ import { logger } from '../utils/logger';
 /**
  * OPTIMIZED: Load all unread counts in parallel with proper error handling
  *
- * BEFORE: 5-6 sequential queries (~500-1000ms total)
- * AFTER: 5-6 parallel queries (~100-200ms total)
+ * BEFORE: 7 sequential queries (~500-1000ms total)
+ * AFTER: 7 parallel queries in 2 batches (~100-200ms total)
+ *
+ * Counts:
+ * - Blip likes
+ * - New followers
+ * - Pending friend requests
+ * - New comments on blips
+ * - Unread messages (by conversation)
  */
 export async function getUnreadCounts(userId: string): Promise<{
   notifications: number;
@@ -18,14 +25,7 @@ export async function getUnreadCounts(userId: string): Promise<{
       .from('notification_views')
       .select('last_viewed_at')
       .eq('user_id', userId)
-      .maybeSingle()
-      .catch(err => {
-        // Table might not exist yet
-        if (err?.code !== '42P01') {
-          logger.error('Error loading notification views:', err);
-        }
-        return { data: null, error: null };
-      });
+      .maybeSingle();
 
     // Get user's blip IDs (needed for likes count)
     const userBlipsPromise = supabase
@@ -41,7 +41,7 @@ export async function getUnreadCounts(userId: string): Promise<{
 
     // Execute all initial queries in parallel
     const [
-      { data: viewData },
+      lastViewedResult,
       { data: userBlips },
       { data: participantData }
     ] = await Promise.all([
@@ -49,6 +49,9 @@ export async function getUnreadCounts(userId: string): Promise<{
       userBlipsPromise,
       conversationsPromise
     ]);
+
+    // Handle potential error from notification_views query
+    const viewData = lastViewedResult.data;
 
     const lastViewedAt = viewData?.last_viewed_at || '1970-01-01T00:00:00Z';
     const blipIds = userBlips?.map(b => b.id) || [];
@@ -89,7 +92,21 @@ export async function getUnreadCounts(userId: string): Promise<{
         .eq('status', 'pending')
     );
 
-    // Query 4: Unread messages (only if user has conversations)
+    // Query 4: Comments on user's blips (only if user has blips)
+    if (blipIds.length > 0) {
+      queries.push(
+        supabase
+          .from('blip_comments')
+          .select('*', { count: 'exact', head: true })
+          .in('blip_id', blipIds)
+          .neq('user_id', userId)
+          .gt('created_at', lastViewedAt)
+      );
+    } else {
+      queries.push(Promise.resolve({ count: 0 }));
+    }
+
+    // Query 5: Unread messages (only if user has conversations)
     if (conversationIds.length > 0) {
       queries.push(
         supabase
@@ -108,6 +125,7 @@ export async function getUnreadCounts(userId: string): Promise<{
       { count: likesCount },
       { count: followersCount },
       { count: friendCount },
+      { count: commentsCount },
       { data: unreadMessages }
     ] = await Promise.all(queries);
 
@@ -115,12 +133,13 @@ export async function getUnreadCounts(userId: string): Promise<{
     const uniqueConversations = new Set(unreadMessages?.map(m => m.conversation_id) || []);
     const conversationsWithUnreadMessages = uniqueConversations.size;
 
-    const totalNotifications = (likesCount || 0) + (followersCount || 0) + (friendCount || 0);
+    const totalNotifications = (likesCount || 0) + (followersCount || 0) + (friendCount || 0) + (commentsCount || 0);
 
     logger.log(`✅ Loaded unread counts in parallel:`, {
       likes: likesCount,
       followers: followersCount,
       friends: friendCount,
+      comments: commentsCount,
       messages: conversationsWithUnreadMessages
     });
 
