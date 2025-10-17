@@ -23,6 +23,7 @@ import MapHeader from '@/components/MapHeader';
 import { LinearGradient } from 'expo-linear-gradient';
 import { updateUserLocation } from '../lib/services/notifications';
 import { getUnreadCounts } from '../lib/services/notifications_optimized';
+import { darkMapStyle, customDarkMapStyle, retroWaveMapStyle, MapStyleType } from '../lib/mapStyles';
 
 // Helper to get environment variables (works in both dev and production)
 const getGoogleMapsApiKey = (): string => {
@@ -496,6 +497,37 @@ export default function MapScreen() {
   // New state for Figma-based UI
   const [selectedFilter, setSelectedFilter] = useState<FilterType>('public');
   const [currentNavTab, setCurrentNavTab] = useState<NavTab>('home');
+  const [mapStyle, setMapStyle] = useState<MapStyleType>('standard');
+
+  // Get custom map style based on selection
+  const getMapStyle = () => {
+    switch (mapStyle) {
+      case 'dark':
+        return darkMapStyle;
+      case 'custom':
+        return customDarkMapStyle;
+      case 'retro':
+        return retroWaveMapStyle;
+      default:
+        return undefined; // Standard Google Maps style
+    }
+  };
+
+  // Cycle through map styles
+  const cycleMapStyle = () => {
+    const styles: MapStyleType[] = ['standard', 'dark', 'custom', 'retro'];
+    const currentIndex = styles.indexOf(mapStyle);
+    const nextIndex = (currentIndex + 1) % styles.length;
+    setMapStyle(styles[nextIndex]);
+
+    const styleNames = {
+      'standard': 'Standard',
+      'dark': 'Dark Mode',
+      'custom': 'Custom Dark',
+      'retro': 'Retro Wave'
+    };
+    logger.log(`🎨 Map style: ${styleNames[styles[nextIndex]]}`);
+  };
 
   // DEBUG: Check what config is actually loaded
   const debugConfig = useMemo(() => {
@@ -1565,6 +1597,7 @@ export default function MapScreen() {
         ref={mapRef}
         style={styles.map}
         provider={PROVIDER_GOOGLE}
+        customMapStyle={getMapStyle()}
         initialRegion={location}
         showsUserLocation={!__DEV__}
         showsMyLocationButton={false}
@@ -1964,6 +1997,23 @@ export default function MapScreen() {
           </Text>
         </View>
       )}
+
+      {/* Map Style Toggle Button */}
+      <TouchableOpacity
+        style={styles.mapStyleButton}
+        onPress={cycleMapStyle}
+      >
+        <Ionicons
+          name={mapStyle === 'standard' ? 'sunny' : 'moon'}
+          size={24}
+          color="#fff"
+        />
+        <Text style={styles.mapStyleButtonText}>
+          {mapStyle === 'standard' ? 'Standard' :
+           mapStyle === 'dark' ? 'Dark' :
+           mapStyle === 'custom' ? 'Custom' : 'Retro'}
+        </Text>
+      </TouchableOpacity>
 
       {/* Real-time notification banner */}
       {notification && (
@@ -2832,5 +2882,27 @@ const styles = StyleSheet.create({
   categoryFilterClose: {
     padding: 4,
     marginLeft: 8,
+  },
+  mapStyleButton: {
+    position: 'absolute',
+    top: 120,
+    right: 20,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 25,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
+    elevation: 5,
+  },
+  mapStyleButtonText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
   },
 });
