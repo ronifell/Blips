@@ -6,7 +6,7 @@ import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import Constants from 'expo-constants';
-import { getNearbyBlips } from '../lib/services/blips';
+import { getNearbyBlips, getSavedBlips } from '../lib/services/blips';
 import { BlipWithDistance } from '../lib/types/database';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
@@ -516,6 +516,8 @@ export default function MapScreen() {
   const [filterUsername, setFilterUsername] = useState<string>(params.filterUsername as string || '');
   const [filterCategoryId, setFilterCategoryId] = useState<string | null>(params.categoryId as string || null);
   const [filterCategoryName, setFilterCategoryName] = useState<string>(params.categoryName as string || '');
+  const [showSavedBlips, setShowSavedBlips] = useState<boolean>(params.showSavedBlips === 'true');
+  const [savedBlipIds, setSavedBlipIds] = useState<Set<string>>(new Set());
   const [friendIds, setFriendIds] = useState<string[]>([]);
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [clusterSortBy, setClusterSortBy] = useState<'likes' | 'newest' | 'oldest' | 'views'>('likes');
@@ -526,10 +528,30 @@ export default function MapScreen() {
 
   // Set activeFilter to 'Filter' when navigating with filterUserId or categoryId param
   useEffect(() => {
-    if ((filterUserId && filterUsername) || (filterCategoryId && filterCategoryName)) {
+    if ((filterUserId && filterUsername) || (filterCategoryId && filterCategoryName) || showSavedBlips) {
       setActiveFilter('Filter');
     }
-  }, [filterUserId, filterUsername, filterCategoryId, filterCategoryName]);
+  }, [filterUserId, filterUsername, filterCategoryId, filterCategoryName, showSavedBlips]);
+
+  // Load saved blips IDs when showSavedBlips is true
+  useEffect(() => {
+    const loadSavedBlipIds = async () => {
+      if (showSavedBlips && user) {
+        try {
+          const saved = await getSavedBlips();
+          const ids = new Set(saved.map(b => b.id));
+          setSavedBlipIds(ids);
+          logger.log('🔖 [MapScreen] Loaded saved blip IDs:', ids.size);
+        } catch (error) {
+          logger.error('Error loading saved blips:', error);
+        }
+      } else {
+        setSavedBlipIds(new Set());
+      }
+    };
+
+    loadSavedBlipIds();
+  }, [showSavedBlips, user]);
 
   // Log auth state on mount
   useEffect(() => {
@@ -1248,6 +1270,13 @@ export default function MapScreen() {
       logger.log('🔍 After category filter:', categoryFilteredBlips.length, 'Category:', filterCategoryName);
     }
 
+    // If showSavedBlips is set, show only saved blips
+    if (showSavedBlips && savedBlipIds.size > 0) {
+      const filtered = categoryFilteredBlips.filter(blip => savedBlipIds.has(blip.id));
+      logger.log('🔖 After saved blips filter:', filtered.length);
+      return filtered;
+    }
+
     // If filterUserId is set, show only that user's blips (from category-filtered set)
     if (filterUserId) {
       const filtered = categoryFilteredBlips.filter(blip => blip.user_id === filterUserId);
@@ -1277,7 +1306,7 @@ export default function MapScreen() {
     // Public filter shows everything (from category-filtered set)
     logger.log('🔍 Public filter - showing all blips:', categoryFilteredBlips.length);
     return categoryFilteredBlips;
-  }, [blips, activeFilter, filterUserId, filterCategoryId, filterCategoryName, user, friendIds, followingIds]);
+  }, [blips, activeFilter, filterUserId, filterCategoryId, filterCategoryName, showSavedBlips, savedBlipIds, user, friendIds, followingIds]);
 
   // Simple clustering based on proximity
   const clusteredMarkers = useMemo(() => {
@@ -1469,7 +1498,43 @@ export default function MapScreen() {
   if (errorMsg) {
     return (
       <View style={[styles.container, styles.centerContent]}>
+        <Text style={styles.errorIcon}>📍</Text>
         <Text style={styles.errorText}>{errorMsg}</Text>
+        <Text style={styles.errorSubtext}>
+          Please check your location permissions in Settings
+        </Text>
+        <TouchableOpacity
+          style={styles.retryButton}
+          onPress={() => {
+            setErrorMsg(null);
+            // Reload location permissions
+            (async () => {
+              try {
+                const { status } = await Location.requestForegroundPermissionsAsync();
+                if (status === 'granted') {
+                  const loc = await Location.getCurrentPositionAsync({});
+                  setLocation({
+                    latitude: loc.coords.latitude,
+                    longitude: loc.coords.longitude,
+                  });
+                } else {
+                  setErrorMsg('Location permission denied');
+                }
+              } catch (error) {
+                logger.error('Error retrying location:', error);
+                setErrorMsg('Failed to get location. Please try again.');
+              }
+            })();
+          }}
+        >
+          <Text style={styles.retryButtonText}>Retry</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.retryButton, { backgroundColor: '#666', marginTop: 10 }]}
+          onPress={() => router.back()}
+        >
+          <Text style={styles.retryButtonText}>Go Back</Text>
+        </TouchableOpacity>
       </View>
     );
   }
@@ -1674,8 +1739,31 @@ export default function MapScreen() {
         }}
       />
 
+      {/* Saved Blips Filter Indicator */}
+      {showSavedBlips && (
+        <View style={styles.categoryFilterIndicator}>
+          <View style={styles.categoryFilterContent}>
+            <Text style={{ fontSize: 18 }}>🔖</Text>
+            <Text style={styles.categoryFilterText}>
+              <Text style={styles.categoryFilterName}>Saved Blips</Text>
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.categoryFilterClose}
+            onPress={() => {
+              setShowSavedBlips(false);
+              setSavedBlipIds(new Set());
+              setActiveFilter('Public');
+              setSelectedFilter('public');
+            }}
+          >
+            <MaterialCommunityIcons name="close" size={20} color="#666" />
+          </TouchableOpacity>
+        </View>
+      )}
+
       {/* Category Filter Indicator */}
-      {filterCategoryId && filterCategoryName && (
+      {!showSavedBlips && filterCategoryId && filterCategoryName && (
         <View style={styles.categoryFilterIndicator}>
           <View style={styles.categoryFilterContent}>
             <MaterialCommunityIcons name="folder-outline" size={18} color="#FF6B9D" />
@@ -2436,11 +2524,35 @@ const styles = StyleSheet.create({
     marginTop: 20,
     textAlign: 'center',
   },
+  errorIcon: {
+    fontSize: 64,
+    marginBottom: 16,
+  },
   errorText: {
-    color: '#333',
-    fontSize: 16,
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '600',
     textAlign: 'center',
     paddingHorizontal: 20,
+    marginBottom: 8,
+  },
+  errorSubtext: {
+    color: '#999',
+    fontSize: 14,
+    textAlign: 'center',
+    paddingHorizontal: 30,
+    marginBottom: 24,
+  },
+  retryButton: {
+    backgroundColor: '#FF6B9D',
+    paddingHorizontal: 32,
+    paddingVertical: 14,
+    borderRadius: 25,
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
   },
   // Loading & Error Overlays
   loadingOverlay: {

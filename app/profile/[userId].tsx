@@ -26,7 +26,7 @@ import Constants from 'expo-constants';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { uploadProfileImage } from '../../lib/services/storage';
-import { getBlipLikes } from '../../lib/services/blips';
+import { getBlipLikes, getSavedBlipsCount, getSavedBlips } from '../../lib/services/blips';
 import { getOrCreateConversation } from '../../lib/services/messages';
 import { getBlipCommentCount } from '../../lib/services/comments';
 import { logger } from '@/lib/utils/logger';
@@ -288,6 +288,8 @@ export default function ProfileScreen() {
   const [blips, setBlips] = useState<UserBlip[]>([]);
   const [categories, setCategories] = useState<CategoryWithBlipCount[]>([]);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string | null>(null);
+  const [savedBlipsCount, setSavedBlipsCount] = useState<number>(0);
+  const [savedBlips, setSavedBlips] = useState<UserBlip[]>([]);
   const [followersCount, setFollowersCount] = useState(0);
   const [friendsCount, setFriendsCount] = useState(0);
   const [isFollowing, setIsFollowing] = useState(false);
@@ -477,6 +479,12 @@ export default function ProfileScreen() {
       try {
         const userCategories = await getUserCategoriesWithCounts(userId);
         setCategories(userCategories);
+
+        // If viewing own profile, load saved blips count
+        if (currentUser?.id === userId) {
+          const savedCount = await getSavedBlipsCount();
+          setSavedBlipsCount(savedCount);
+        }
       } catch (categoryError) {
         logger.error('Error loading categories:', categoryError);
         // Don't fail the whole profile load if categories fail
@@ -1086,8 +1094,23 @@ export default function ProfileScreen() {
     // Toggle filter: if clicking same category, clear filter; otherwise set new filter
     if (selectedCategoryFilter === category.id) {
       setSelectedCategoryFilter(null);
+      setSavedBlips([]); // Clear saved blips cache
     } else {
       setSelectedCategoryFilter(category.id);
+
+      // If selecting saved blips category, load the saved blips
+      if (category.id === 'SAVED_BLIPS') {
+        const saved = await getSavedBlips();
+        // Transform to UserBlip format
+        const savedUserBlips = saved.map(blip => ({
+          ...blip,
+          username: blip.user_id, // Will need to be enriched with actual username
+          location_name: 'Loading...',
+          likes_count: 0,
+          comment_count: 0,
+        }));
+        setSavedBlips(savedUserBlips);
+      }
     }
   };
 
@@ -1132,7 +1155,10 @@ export default function ProfileScreen() {
     let blipsCopy = [...blips];
 
     // First, filter by category if one is selected
-    if (selectedCategoryFilter) {
+    if (selectedCategoryFilter === 'SAVED_BLIPS') {
+      // Special case: show saved blips
+      blipsCopy = savedBlips;
+    } else if (selectedCategoryFilter) {
       blipsCopy = blipsCopy.filter(blip => blip.category_id === selectedCategoryFilter);
     }
 
@@ -1160,7 +1186,7 @@ export default function ProfileScreen() {
     }
 
     return blipsCopy;
-  }, [blips, sortBy, userLocation, selectedCategoryFilter]);
+  }, [blips, sortBy, userLocation, selectedCategoryFilter, savedBlips]);
 
   // Show loading state with proper UI
   if (isLoading) {
@@ -1344,7 +1370,7 @@ export default function ProfileScreen() {
         </View>
 
       {/* Categories Section */}
-      {categories.length > 0 && (
+      {(categories.length > 0 || (isOwnProfile && savedBlipsCount > 0)) && (
         <View style={styles.categoriesSection}>
           <View style={styles.categoriesHeader}>
             <Text style={styles.categoriesTitle}>Categories</Text>
@@ -1362,11 +1388,14 @@ export default function ProfileScreen() {
           {selectedCategoryFilter && (
             <View style={styles.categoryFilterIndicator}>
               <Text style={styles.categoryFilterText}>
-                Showing: {categories.find(c => c.id === selectedCategoryFilter)?.name || 'Category'}
+                Showing: {selectedCategoryFilter === 'SAVED_BLIPS' ? 'Saved Blips' : categories.find(c => c.id === selectedCategoryFilter)?.name || 'Category'}
               </Text>
               <TouchableOpacity
                 style={styles.categoryFilterClear}
-                onPress={() => setSelectedCategoryFilter(null)}
+                onPress={() => {
+                  setSelectedCategoryFilter(null);
+                  setSavedBlips([]);
+                }}
               >
                 <Text style={styles.categoryFilterClearText}>Clear</Text>
               </TouchableOpacity>
@@ -1378,6 +1407,64 @@ export default function ProfileScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.categoriesScrollContent}
           >
+            {/* Saved Blips virtual category - only show on own profile */}
+            {isOwnProfile && savedBlipsCount > 0 && (
+              <TouchableOpacity
+                key="SAVED_BLIPS"
+                onPress={() => handleCategoryPress({
+                  id: 'SAVED_BLIPS',
+                  user_id: userId,
+                  name: 'Saved Blips',
+                  color: '#9B59B6',
+                  icon: '🔖',
+                  order_index: -1,
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                  blip_count: savedBlipsCount,
+                })}
+                activeOpacity={0.8}
+                style={[
+                  selectedCategoryFilter === 'SAVED_BLIPS' && styles.categoryCardActive
+                ]}
+              >
+                <CategoryCard
+                  category={{
+                    id: 'SAVED_BLIPS',
+                    user_id: userId,
+                    name: 'Saved Blips',
+                    color: '#9B59B6',
+                    icon: '🔖',
+                    order_index: -1,
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                    blip_count: savedBlipsCount,
+                  }}
+                  onPress={() => handleCategoryPress({
+                    id: 'SAVED_BLIPS',
+                    user_id: userId,
+                    name: 'Saved Blips',
+                    color: '#9B59B6',
+                    icon: '🔖',
+                    order_index: -1,
+                    created_at: new Date().toISOString(),
+                    updated_at: new Date().toISOString(),
+                    blip_count: savedBlipsCount,
+                  })}
+                  onOpenInMap={() => {
+                    // Navigate to map with saved blips filter
+                    router.push({
+                      pathname: '/tabs',
+                      params: {
+                        filterUserId: userId,
+                        filterUsername: profile?.username || '',
+                        showSavedBlips: 'true',
+                      },
+                    });
+                  }}
+                />
+              </TouchableOpacity>
+            )}
+
             {categories.map((category) => (
               <TouchableOpacity
                 key={category.id}

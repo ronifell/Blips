@@ -241,7 +241,7 @@ export async function getNearbyBlips(
       try {
         // Build query for blip_views with user ID and blip IDs filter
         const blipIdsFilter = blipIds.map(id => `blip_id.eq.${id}`).join(',');
-        const viewsUrl = `${supabaseUrl}/rest/v1/blip_views?select=blip_id&viewer_id=eq.${user.id}&or=(${blipIdsFilter})`;
+        const viewsUrl = `${supabaseUrl}/rest/v1/blip_views?select=blip_id,viewed_at&viewer_id=eq.${user.id}&or=(${blipIdsFilter})`;
 
         logger.log('[getNearbyBlips] Fetching viewed blips via HTTP...');
         const viewsResponse = await fetch(viewsUrl, {
@@ -255,13 +255,33 @@ export async function getNearbyBlips(
 
         if (viewsResponse.ok) {
           const viewedBlips = await viewsResponse.json();
-          const viewedBlipIds = new Set(viewedBlips?.map((v: any) => v.blip_id) || []);
-          logger.log('[getNearbyBlips] User has viewed', viewedBlipIds.size, 'blips');
+          const viewedBlipMap = new Map(viewedBlips?.map((v: any) => [v.blip_id, v.viewed_at]) || []);
+          logger.log('[getNearbyBlips] User has viewed', viewedBlipMap.size, 'blips');
+
+          // Calculate 3 days ago timestamp
+          const threeDaysAgo = new Date();
+          threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
+
+          // Filter out viewed blips older than 3 days (except own blips)
+          const filteredBlips = nearbyBlips.filter(blip => {
+            // Always show own blips
+            if (blip.user_id === user.id) return true;
+
+            // Check if blip was viewed
+            const viewedAt = viewedBlipMap.get(blip.id);
+            if (!viewedAt) return true; // Not viewed yet, show it
+
+            // Hide if viewed more than 3 days ago
+            const viewDate = new Date(viewedAt);
+            return viewDate > threeDaysAgo;
+          });
+
+          logger.log('[getNearbyBlips] After 3-day filter:', filteredBlips.length, 'blips');
 
           // Add has_viewed flag to each blip
-          return nearbyBlips.map(blip => ({
+          return filteredBlips.map(blip => ({
             ...blip,
-            has_viewed: viewedBlipIds.has(blip.id),
+            has_viewed: viewedBlipMap.has(blip.id),
           }));
         } else {
           logger.warn('[getNearbyBlips] Failed to fetch viewed blips:', viewsResponse.status);
@@ -592,5 +612,161 @@ export async function getScheduledBlips(): Promise<Blip[]> {
   } catch (error) {
     logger.error('Error in getScheduledBlips:', error);
     throw error;
+  }
+}
+
+/**
+ * Toggle save on a blip (save/unsave)
+ */
+export async function toggleSaveBlip(blipId: string): Promise<boolean> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      throw new Error('User not authenticated');
+    }
+
+    // Check if user already saved this blip
+    const { data: existingSave } = await supabase
+      .from('saved_blips')
+      .select('id')
+      .eq('blip_id', blipId)
+      .eq('user_id', user.id)
+      .single();
+
+    if (existingSave) {
+      // Unsave
+      const { error: deleteError } = await supabase
+        .from('saved_blips')
+        .delete()
+        .eq('blip_id', blipId)
+        .eq('user_id', user.id);
+
+      if (deleteError) {
+        logger.error('Error unsaving blip:', deleteError);
+        throw deleteError;
+      }
+
+      return false; // Not saved
+    } else {
+      // Save
+      const { error: insertError } = await supabase
+        .from('saved_blips')
+        .insert([
+          {
+            blip_id: blipId,
+            user_id: user.id,
+          },
+        ]);
+
+      if (insertError) {
+        logger.error('Error saving blip:', insertError);
+        throw insertError;
+      }
+
+      return true; // Saved
+    }
+  } catch (error) {
+    logger.error('Error toggling save blip:', error);
+    throw error;
+  }
+}
+
+/**
+ * Check if a blip is saved by the current user
+ */
+export async function isBlipSaved(blipId: string): Promise<boolean> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      return false;
+    }
+
+    const { data } = await supabase
+      .from('saved_blips')
+      .select('id')
+      .eq('blip_id', blipId)
+      .eq('user_id', user.id)
+      .single();
+
+    return !!data;
+  } catch (error) {
+    logger.error('Error checking if blip is saved:', error);
+    return false;
+  }
+}
+
+/**
+ * Get user's saved blips count
+ */
+export async function getSavedBlipsCount(): Promise<number> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      return 0;
+    }
+
+    const { count, error } = await supabase
+      .from('saved_blips')
+      .select('*', { count: 'exact', head: true })
+      .eq('user_id', user.id);
+
+    if (error) {
+      logger.error('Error fetching saved blips count:', error);
+      return 0;
+    }
+
+    return count || 0;
+  } catch (error) {
+    logger.error('Error in getSavedBlipsCount:', error);
+    return 0;
+  }
+}
+
+/**
+ * Get user's saved blips
+ */
+export async function getSavedBlips(): Promise<Blip[]> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      return [];
+    }
+
+    // Get saved blip IDs
+    const { data: savedBlipIds, error: savedError } = await supabase
+      .from('saved_blips')
+      .select('blip_id')
+      .eq('user_id', user.id)
+      .order('saved_at', { ascending: false });
+
+    if (savedError) {
+      logger.error('Error fetching saved blip IDs:', savedError);
+      return [];
+    }
+
+    if (!savedBlipIds || savedBlipIds.length === 0) {
+      return [];
+    }
+
+    // Get full blip data
+    const blipIds = savedBlipIds.map(s => s.blip_id);
+    const { data, error } = await supabase
+      .from('blips')
+      .select('*')
+      .in('id', blipIds);
+
+    if (error) {
+      logger.error('Error fetching saved blips:', error);
+      return [];
+    }
+
+    return data || [];
+  } catch (error) {
+    logger.error('Error in getSavedBlips:', error);
+    return [];
   }
 }

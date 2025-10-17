@@ -3,7 +3,7 @@ import { View, StyleSheet, TouchableOpacity, Text, Image, Alert, ActionSheetIOS,
 import { Video, ResizeMode } from 'expo-av';
 import { BlurView } from 'expo-blur';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
-import { incrementBlipViews, toggleLike, getBlipLikes, deleteBlip, updateBlip } from '../../lib/services/blips';
+import { incrementBlipViews, toggleLike, getBlipLikes, deleteBlip, updateBlip, toggleSaveBlip, isBlipSaved } from '../../lib/services/blips';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import * as Location from 'expo-location';
@@ -56,6 +56,7 @@ export default function BlipViewer() {
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [currentCategoryId, setCurrentCategoryId] = useState<string | null>(null);
+  const [isSaved, setIsSaved] = useState(false);
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;
@@ -153,6 +154,7 @@ export default function BlipViewer() {
           incrementBlipViews(blipId);
           await loadLikeData();
           await loadCommentCount();
+          await loadSaveStatus();
           setHasViewedBlip(true);
         }
 
@@ -283,6 +285,16 @@ export default function BlipViewer() {
     }
   };
 
+  const loadSaveStatus = async () => {
+    if (!user) return;
+    try {
+      const saved = await isBlipSaved(blipId);
+      setIsSaved(saved);
+    } catch (error) {
+      logger.error('Error loading save status:', error);
+    }
+  };
+
   const loadCategories = async () => {
     if (!user) return;
 
@@ -335,6 +347,51 @@ export default function BlipViewer() {
     } catch (error) {
       logger.error('Error updating category:', error);
       Alert.alert('Error', 'Failed to update category');
+    }
+  };
+
+  const handleSaveBlip = async () => {
+    // Light haptic feedback for save toggle
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    // Store previous state for rollback
+    const previousIsSaved = isSaved;
+
+    // Optimistic update: Update UI immediately
+    setIsSaved(!isSaved);
+
+    try {
+      // Call API in background
+      const newIsSaved = await toggleSaveBlip(blipId);
+
+      // Verify the API result matches our optimistic update
+      // If not, correct the state
+      if (newIsSaved !== !previousIsSaved) {
+        setIsSaved(newIsSaved);
+      }
+
+      // Success haptic feedback
+      try {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (error) {
+        // Haptics may not be available on all devices
+      }
+    } catch (error) {
+      logger.error('Error saving blip:', error);
+
+      // Rollback on failure
+      setIsSaved(previousIsSaved);
+
+      // Show error alert to user
+      Alert.alert(
+        'Failed to Save Blip',
+        'There was a problem saving this blip. Please try again.',
+        [{ text: 'OK' }]
+      );
     }
   };
 
@@ -828,6 +885,14 @@ export default function BlipViewer() {
               <Text style={styles.actionCount}>Save</Text>
             </TouchableOpacity>
           )}
+
+          {/* Save Blip button */}
+          <TouchableOpacity style={styles.actionButton} onPress={handleSaveBlip}>
+            <View style={styles.actionIconContainer}>
+              <Text style={styles.actionIcon}>{isSaved ? '🔖' : '📑'}</Text>
+            </View>
+            <Text style={styles.actionCount}>{isSaved ? 'Saved' : 'Save'}</Text>
+          </TouchableOpacity>
         </View>
 
         {distanceInFeet > 0 && (
