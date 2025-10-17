@@ -25,7 +25,8 @@ import {
 } from '../../lib/services/messages';
 import { logger } from '@/lib/utils/logger';
 import { EmptyState } from '@/components/EmptyState';
-import Swipeable from 'react-native-gesture-handler/Swipeable';
+// Temporarily disabled - will work after EAS build completes
+// import Swipeable from 'react-native-gesture-handler/Swipeable';
 
 type TabType = 'messages' | 'requests';
 
@@ -176,23 +177,20 @@ export default function MessagesScreen() {
     const isFromUser = item.last_message?.sender_id === user?.id;
 
     return (
-      <Swipeable
-        renderRightActions={(progress, dragX) => renderRightActions(progress, dragX, item)}
-        overshootRight={false}
+      <TouchableOpacity
+        style={styles.conversationItem}
+        onPress={() =>
+          router.push({
+            pathname: '/messages/conversation',
+            params: {
+              conversationId: item.id,
+              userId: item.other_user?.id,
+              username: item.other_user?.username,
+            },
+          })
+        }
+        onLongPress={() => handleDeleteConversation(item.id, item.other_user?.username || 'Unknown')}
       >
-        <TouchableOpacity
-          style={styles.conversationItem}
-          onPress={() =>
-            router.push({
-              pathname: '/messages/conversation',
-              params: {
-                conversationId: item.id,
-                userId: item.other_user?.id,
-                username: item.other_user?.username,
-              },
-            })
-          }
-        >
           <View style={styles.avatar}>
             {item.other_user?.avatar_url ? (
               <Image
@@ -237,7 +235,6 @@ export default function MessagesScreen() {
             </View>
           </View>
         </TouchableOpacity>
-      </Swipeable>
     );
   };
 
