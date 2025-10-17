@@ -16,12 +16,36 @@ import NotificationBanner from '../components/NotificationBanner';
 import { logger } from '@/lib/utils/logger';
 import { EmptyState } from '@/components/EmptyState';
 import { formatBlipTime } from '@/lib/utils/time';
+import FilterTabs, { FilterType } from '@/components/FilterTabs';
+import SearchBar from '@/components/SearchBar';
+import BottomNav, { NavTab } from '@/components/BottomNav';
+import MapHeader from '@/components/MapHeader';
+import { LinearGradient } from 'expo-linear-gradient';
 
 // Helper to get environment variables (works in both dev and production)
 const getGoogleMapsApiKey = (): string => {
   const extraConfig = Constants.expoConfig?.extra;
   return extraConfig?.googleMapsApiKey || process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY || '';
 };
+
+// Helper function to adjust color brightness for gradients
+function adjustColorBrightness(hex: string, percent: number): string {
+  // Remove the # if present
+  hex = hex.replace('#', '');
+
+  // Parse the hex color
+  const r = parseInt(hex.substring(0, 2), 16);
+  const g = parseInt(hex.substring(2, 4), 16);
+  const b = parseInt(hex.substring(4, 6), 16);
+
+  // Calculate new values
+  const newR = Math.max(0, Math.min(255, r + (r * percent / 100)));
+  const newG = Math.max(0, Math.min(255, g + (g * percent / 100)));
+  const newB = Math.max(0, Math.min(255, b + (b * percent / 100)));
+
+  // Convert back to hex
+  return `#${Math.round(newR).toString(16).padStart(2, '0')}${Math.round(newG).toString(16).padStart(2, '0')}${Math.round(newB).toString(16).padStart(2, '0')}`;
+}
 
 // Cluster marker component with React.memo
 const ClusterMarker = React.memo(({ count, blips }: { count: number; blips: BlipWithDistance[] }) => {
@@ -233,6 +257,10 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFrien
     }
   };
 
+  const baseColor = isScheduled ? '#FFD700' : (borderColor || '#FF69B4');
+  const gradientColor = baseColor;
+  const darkerColor = adjustColorBrightness(gradientColor, -20);
+
   return (
     <Animated.View
       style={[
@@ -244,35 +272,39 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFrien
       ]}
     >
       <View style={styles.pinContainer}>
-        <View style={[
-          styles.avatarCircle,
-          isScheduled && styles.scheduledAvatarCircle,
-          borderColor && { borderColor }
-        ]}>
-          {isLoading ? (
-            <ActivityIndicator size="small" color="#FF6B9D" />
-          ) : avatarUrl ? (
-            <Image
-              source={{ uri: avatarUrl }}
-              style={styles.avatarImage}
-              cachePolicy="memory-disk"
-            />
-          ) : (
-            <Text style={styles.avatarText}>
-              {username ? username.charAt(0).toUpperCase() : '👤'}
-            </Text>
-          )}
-        </View>
+        {/* LinearGradient border container */}
+        <LinearGradient
+          colors={[gradientColor, darkerColor]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.avatarGradientBorder}
+        >
+          <View style={styles.avatarCircle}>
+            {isLoading ? (
+              <ActivityIndicator size="small" color="#FF6B9D" />
+            ) : avatarUrl ? (
+              <Image
+                source={{ uri: avatarUrl }}
+                style={styles.avatarImage}
+                cachePolicy="memory-disk"
+              />
+            ) : (
+              <Text style={styles.avatarText}>
+                {username ? username.charAt(0).toUpperCase() : '👤'}
+              </Text>
+            )}
+          </View>
+        </LinearGradient>
         {/* Friends-only lock badge */}
         {isFriendsOnly && (
           <View style={styles.lockBadge}>
             <Ionicons name="lock-closed" size={10} color="#9B59B6" />
           </View>
         )}
+        {/* Pin point with gradient color */}
         <View style={[
           styles.pinPoint,
-          isScheduled && styles.scheduledPinPoint,
-          borderColor && { borderTopColor: borderColor }
+          { borderTopColor: gradientColor }
         ]} />
       </View>
     </Animated.View>
@@ -387,32 +419,55 @@ const getFilterColor = (filter: FilterTab): string => {
   }
 };
 
-// Helper function to get marker border color based on blip properties
-// Always show relationship-based colors (don't change colors when filters change)
+// Helper function to get marker border color based on blip category
 const getMarkerBorderColor = (
   blip: BlipWithDistance,
+  categoryColors: Record<string, string>,
   currentUserId?: string,
   friendIds?: string[],
-  followingIds?: string[]
+  followingIds?: string[],
+  activeFilter?: FilterTab
 ): string => {
+  // Only override colors for specific relationship filters (not Public or Filter)
+  if (activeFilter && activeFilter !== 'Public' && activeFilter !== 'Filter') {
+    // My Blips filter - all user's blips show orange
+    if (activeFilter === 'My Blips' && blip.user_id === currentUserId) {
+      return '#FF228C'; // Orange (from My Blips gradient: #FF228C to #FCAC76)
+    }
+    // Friends filter - all friends' blips show blue
+    if (activeFilter === 'Friends' && friendIds && friendIds.includes(blip.user_id)) {
+      return '#40C9FF'; // Blue (from Friends gradient: #40C9FF to #E81CFF)
+    }
+    // Following filter - all following blips show cyan
+    if (activeFilter === 'Following' && followingIds && followingIds.includes(blip.user_id)) {
+      return '#6FF7E8'; // Cyan (from Following gradient: #6FF7E8 to #1F7EA1)
+    }
+  }
+
+  // For Public, All, and Filter tabs, use category colors if available
+  if (blip.category_id && categoryColors[blip.category_id]) {
+    return categoryColors[blip.category_id];
+  }
+
+  // Fallback to relationship-based colors if no category
   // User's own private blips = Black (not public and not friends-only)
   if (blip.user_id === currentUserId && !blip.is_public && blip.visibility !== 'friends_only') {
     return '#000000'; // Black for private
   }
-  // User's own public/friends-only blips = Green
+  // User's own public/friends-only blips = My Blips color (matches My Blips filter gradient)
   if (blip.user_id === currentUserId) {
-    return '#2ECC71'; // Green
+    return '#FF228C'; // Orange (from My Blips gradient: #FF228C to #FCAC76)
   }
-  // Friends = Purple
+  // Friends = Friends color (matches Friends filter gradient)
   if (friendIds && friendIds.includes(blip.user_id)) {
-    return '#9B59B6'; // Purple
+    return '#40C9FF'; // Blue (from Friends gradient: #40C9FF to #E81CFF)
   }
-  // Following = Orange
+  // Following = Following color (matches Following filter gradient)
   if (followingIds && followingIds.includes(blip.user_id)) {
-    return '#FF8C00'; // Orange
+    return '#6FF7E8'; // Cyan (from Following gradient: #6FF7E8 to #1F7EA1)
   }
-  // Everyone else = Blue
-  return '#5B7FFF'; // Blue
+  // Everyone else = Public color (matches Public filter gradient)
+  return '#51C26F'; // Green (from Public gradient: #51C26F to #F2E901)
 };
 
 export default function MapScreen() {
@@ -432,8 +487,13 @@ export default function MapScreen() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
   const [userAvatar, setUserAvatar] = useState<string | null>(null);
+  const [username, setUsername] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [showDebug, setShowDebug] = useState(false);
+
+  // New state for Figma-based UI
+  const [selectedFilter, setSelectedFilter] = useState<FilterType>('public');
+  const [currentNavTab, setCurrentNavTab] = useState<NavTab>('home');
 
   // DEBUG: Check what config is actually loaded
   const debugConfig = useMemo(() => {
@@ -454,19 +514,22 @@ export default function MapScreen() {
   const [clusterLikeCounts, setClusterLikeCounts] = useState<Record<string, number>>({});
   const [filterUserId, setFilterUserId] = useState<string | null>(params.filterUserId as string || null);
   const [filterUsername, setFilterUsername] = useState<string>(params.filterUsername as string || '');
+  const [filterCategoryId, setFilterCategoryId] = useState<string | null>(params.categoryId as string || null);
+  const [filterCategoryName, setFilterCategoryName] = useState<string>(params.categoryName as string || '');
   const [friendIds, setFriendIds] = useState<string[]>([]);
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [clusterSortBy, setClusterSortBy] = useState<'likes' | 'newest' | 'oldest' | 'views'>('likes');
   const mapRegionDebounceRef = useRef<NodeJS.Timeout | null>(null);
   const isInitialLoadRef = useRef(true);
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [categoryColors, setCategoryColors] = useState<Record<string, string>>({});
 
-  // Set activeFilter to 'Filter' when navigating with filterUserId param
+  // Set activeFilter to 'Filter' when navigating with filterUserId or categoryId param
   useEffect(() => {
-    if (filterUserId && filterUsername) {
+    if ((filterUserId && filterUsername) || (filterCategoryId && filterCategoryName)) {
       setActiveFilter('Filter');
     }
-  }, [filterUserId, filterUsername]);
+  }, [filterUserId, filterUsername, filterCategoryId, filterCategoryName]);
 
   // Log auth state on mount
   useEffect(() => {
@@ -542,25 +605,32 @@ export default function MapScreen() {
         // Note: Distance recalculation will happen in fetchNearbyBlips callback
         // or when user clicks on a blip (using userLocation state)
 
-        // Load user avatar
+        // Load user avatar and username
         if (user) {
-          logger.log('🔐 Loading avatar for user:', user.id);
+          logger.log('🔐 Loading avatar and username for user:', user.id);
           const { data, error } = await supabase
             .from('users')
-            .select('avatar_url')
+            .select('avatar_url, username')
             .eq('id', user.id)
             .single();
 
           if (error) {
-            logger.error('❌ Error loading avatar:', error);
+            logger.error('❌ Error loading avatar and username:', error);
           }
 
           logger.log('📸 Avatar URL from DB:', data?.avatar_url || 'null');
+          logger.log('👤 Username from DB:', data?.username || 'null');
 
           if (data?.avatar_url) {
             setUserAvatar(data.avatar_url);
           } else {
             logger.log('⚠️ No avatar_url found for user');
+          }
+
+          if (data?.username) {
+            setUsername(data.username);
+          } else {
+            logger.log('⚠️ No username found for user');
           }
         } else {
           logger.log('❌ No authenticated user');
@@ -805,7 +875,7 @@ export default function MapScreen() {
       logger.log('🔐 [loadUserAvatar] Loading avatar for user:', user.id);
       const { data, error } = await supabase
         .from('users')
-        .select('avatar_url')
+        .select('avatar_url, username')
         .eq('id', user.id)
         .maybeSingle();
 
@@ -820,11 +890,18 @@ export default function MapScreen() {
       }
 
       logger.log('📸 [loadUserAvatar] Avatar URL from DB:', data?.avatar_url || 'null');
+      logger.log('👤 [loadUserAvatar] Username from DB:', data?.username || 'null');
 
       if (data?.avatar_url) {
         setUserAvatar(data.avatar_url);
       } else {
         logger.log('⚠️ [loadUserAvatar] No avatar_url found for user');
+      }
+
+      if (data?.username) {
+        setUsername(data.username);
+      } else {
+        logger.log('⚠️ [loadUserAvatar] No username found for user');
       }
     } else {
       logger.log('❌ [loadUserAvatar] No authenticated user');
@@ -1119,6 +1196,20 @@ export default function MapScreen() {
         logger.warn('⚠️ No blips returned - could be empty result or silent error');
       }
 
+      // Load all categories to get colors
+      const { data: categories, error: categoriesError } = await supabase
+        .from('categories')
+        .select('id, color');
+
+      if (!categoriesError && categories) {
+        const colorMap: Record<string, string> = {};
+        categories.forEach(cat => {
+          colorMap[cat.id] = cat.color;
+        });
+        setCategoryColors(colorMap);
+        logger.log('📁 Loaded', categories.length, 'category colors');
+      }
+
       // Store all blips without filtering
       setBlips(nearbyBlips);
       setBlipsError(null);
@@ -1150,36 +1241,43 @@ export default function MapScreen() {
   const filteredBlips = useMemo(() => {
     logger.log('🔍 Filtering blips. Total:', blips.length, 'Filter:', activeFilter);
 
-    // If filterUserId is set, show only that user's blips
+    // If filterCategoryId is set, filter by category first
+    let categoryFilteredBlips = blips;
+    if (filterCategoryId) {
+      categoryFilteredBlips = blips.filter(blip => blip.category_id === filterCategoryId);
+      logger.log('🔍 After category filter:', categoryFilteredBlips.length, 'Category:', filterCategoryName);
+    }
+
+    // If filterUserId is set, show only that user's blips (from category-filtered set)
     if (filterUserId) {
-      const filtered = blips.filter(blip => blip.user_id === filterUserId);
+      const filtered = categoryFilteredBlips.filter(blip => blip.user_id === filterUserId);
       logger.log('🔍 After filterUserId:', filtered.length);
       return filtered;
     }
 
-    // Otherwise apply regular filters
+    // Otherwise apply regular filters (to category-filtered set)
     if (activeFilter === 'My Blips' && user) {
-      const filtered = blips.filter(blip => blip.user_id === user.id);
+      const filtered = categoryFilteredBlips.filter(blip => blip.user_id === user.id);
       logger.log('🔍 After My Blips filter:', filtered.length);
       return filtered;
     }
 
     if (activeFilter === 'Following' && user) {
-      const filtered = blips.filter(blip => followingIds.includes(blip.user_id));
+      const filtered = categoryFilteredBlips.filter(blip => followingIds.includes(blip.user_id));
       logger.log('🔍 After Following filter:', filtered.length);
       return filtered;
     }
 
     if (activeFilter === 'Friends' && user) {
-      const filtered = blips.filter(blip => friendIds.includes(blip.user_id));
+      const filtered = categoryFilteredBlips.filter(blip => friendIds.includes(blip.user_id));
       logger.log('🔍 After Friends filter:', filtered.length);
       return filtered;
     }
 
-    // Public filter shows everything
-    logger.log('🔍 Public filter - showing all blips:', blips.length);
-    return blips;
-  }, [blips, activeFilter, filterUserId, user, friendIds, followingIds]);
+    // Public filter shows everything (from category-filtered set)
+    logger.log('🔍 Public filter - showing all blips:', categoryFilteredBlips.length);
+    return categoryFilteredBlips;
+  }, [blips, activeFilter, filterUserId, filterCategoryId, filterCategoryName, user, friendIds, followingIds]);
 
   // Simple clustering based on proximity
   const clusteredMarkers = useMemo(() => {
@@ -1485,7 +1583,7 @@ export default function MapScreen() {
               hasViewed={blip.has_viewed}
               isScheduled={blip.is_scheduled}
               isFriendsOnly={blip.visibility === 'friends_only'}
-              borderColor={getMarkerBorderColor(blip, user?.id, friendIds, followingIds)}
+              borderColor={getMarkerBorderColor(blip, categoryColors, user?.id, friendIds, followingIds, activeFilter)}
             />
           </Marker>
         ))}
@@ -1504,63 +1602,25 @@ export default function MapScreen() {
         )}
       </MapView>
 
-      {/* Top Bar */}
-      <View style={styles.topBar}>
-        <View style={styles.searchBar}>
-          <MaterialCommunityIcons name="map-marker" size={20} color="#FF6B9D" style={styles.locationIcon} />
-          <TextInput
-            ref={searchInputRef}
-            style={styles.searchInput}
-            placeholder="Search by City"
-            placeholderTextColor="#999"
-            value={searchQuery}
-            onChangeText={handleSearch}
-            onFocus={() => {
-              // Select all text when focused
-              searchInputRef.current?.setNativeProps({
-                selection: { start: 0, end: searchQuery.length }
-              });
-              if (searchResults.length > 0) {
-                setShowSearchResults(true);
-              }
-            }}
-            selectTextOnFocus={true}
-            accessibilityLabel="Search for a city or location"
-            accessibilityHint="Type a location name to search and navigate the map"
-          />
-        </View>
-        <TouchableOpacity
-          style={styles.iconButton}
-          onPress={() => router.push('/tabs/messages')}
-        >
-          <View style={styles.iconCircle}>
-            <Ionicons name="chatbubble-outline" size={20} color="#333" />
-            {unreadMessagesCount > 0 && (
-              <View style={styles.notificationBadge}>
-                <Text style={styles.notificationBadgeText}>
-                  {unreadMessagesCount > 9 ? '9+' : unreadMessagesCount}
-                </Text>
-              </View>
-            )}
-          </View>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.iconButton}
-          onPress={() => router.push('/tabs/notifications')}
-        >
-          <View style={styles.iconCircle}>
-            <Ionicons name="notifications-outline" size={20} color="#333" />
-            {unreadCount > 0 && (
-              <View style={styles.notificationBadge}>
-                <Text style={styles.notificationBadgeText}>
-                  {unreadCount > 9 ? '9+' : unreadCount}
-                </Text>
-              </View>
-            )}
-          </View>
-        </TouchableOpacity>
-        {/* Logout moved to profile page 3-dot menu */}
-      </View>
+      {/* New Figma UI: SearchBar */}
+      <SearchBar
+        value={searchQuery}
+        onChangeText={(text) => {
+          setSearchQuery(text);
+          handleSearch(text);
+        }}
+        placeholder="Search by City"
+      />
+
+      {/* MapHeader with Chat and Notification icons */}
+      <MapHeader
+        notificationCount={unreadCount}
+        onChatPress={() => router.push('/tabs/messages')}
+        onNotificationPress={() => {
+          router.push('/tabs/notifications');
+          setUnreadCount(0);
+        }}
+      />
 
       {/* Search Results Dropdown */}
       {showSearchResults && searchResults.length > 0 && (
@@ -1588,126 +1648,86 @@ export default function MapScreen() {
         </View>
       )}
 
-      {/* Filter Tabs */}
-      <View style={styles.filterContainer}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterTabs}>
-          {(['Public', 'Following', 'Friends', 'My Blips', 'Filter'] as FilterTab[]).map((tab) => (
-            <TouchableOpacity
-              key={tab}
-              style={[
-                styles.filterTab,
-                activeFilter === tab && { backgroundColor: getFilterColor(tab) }
-              ]}
-              onPress={async () => {
-                // Selection haptic feedback for filter tab change
-                await Haptics.selectionAsync();
+      {/* New Figma UI: FilterTabs */}
+      <FilterTabs
+        selectedFilter={selectedFilter}
+        onFilterChange={(filter) => {
+          setSelectedFilter(filter);
 
-                // Clear user filter when clicking regular filters
-                if (tab !== 'Filter') {
-                  setFilterUserId(null);
-                  setFilterUsername('');
-                }
-                setActiveFilter(tab);
-                // Note: useFocusEffect will automatically refetch when activeFilter changes
-              }}
-              accessibilityLabel={`Filter by ${tab === 'Filter' && filterUsername ? filterUsername : tab}`}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeFilter === tab }}
-              accessibilityHint={`Show ${tab === 'Filter' && filterUsername ? filterUsername + "'s" : tab} blips on the map`}
-            >
-              <Text style={[styles.filterTabText, activeFilter === tab && styles.activeFilterTabText]}>
-                {tab === 'Filter' && filterUsername ? `@${filterUsername}` : tab}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </ScrollView>
-      </View>
+          // Map new FilterType to old FilterTab for backwards compatibility
+          const filterMap: Record<FilterType, FilterTab> = {
+            'public': 'Public',
+            'followers': 'Following',
+            'friends': 'Friends',
+            'myBlips': 'My Blips',
+            'filter': 'Filter',
+          };
+          setActiveFilter(filterMap[filter]);
 
-      {/* Bottom Navigation */}
-      <View style={styles.bottomNavContainer}>
-        <View style={styles.bottomNav}>
+          // Clear user and category filters when clicking regular filters
+          if (filter !== 'filter') {
+            setFilterUserId(null);
+            setFilterUsername('');
+            setFilterCategoryId(null);
+            setFilterCategoryName('');
+          }
+        }}
+      />
+
+      {/* Category Filter Indicator */}
+      {filterCategoryId && filterCategoryName && (
+        <View style={styles.categoryFilterIndicator}>
+          <View style={styles.categoryFilterContent}>
+            <MaterialCommunityIcons name="folder-outline" size={18} color="#FF6B9D" />
+            <Text style={styles.categoryFilterText}>
+              Category: <Text style={styles.categoryFilterName}>{filterCategoryName}</Text>
+            </Text>
+          </View>
           <TouchableOpacity
-            style={styles.navItem}
-            onPress={async () => {
-              try {
-                await Haptics.selectionAsync();
-              } catch (error) {
-                // Haptics may not be available
-              }
-              handleHomePress();
+            style={styles.categoryFilterClose}
+            onPress={() => {
+              setFilterCategoryId(null);
+              setFilterCategoryName('');
+              setActiveFilter('Public');
+              setSelectedFilter('public');
             }}
           >
-            <MaterialCommunityIcons name="home-search" size={24} color="#fff" />
-            <Text style={styles.navText}>Home</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.navItem}
-            onPress={async () => {
-              try {
-                await Haptics.selectionAsync();
-              } catch (error) {
-                // Haptics may not be available
-              }
-            }}
-          >
-            <MaterialCommunityIcons name="compass-outline" size={24} color="#fff" />
-            <Text style={styles.navText}>Explore</Text>
-          </TouchableOpacity>
-
-          <View style={styles.navSpacer} />
-
-          <TouchableOpacity
-            style={styles.navItem}
-            onPress={async () => {
-              try {
-                await Haptics.selectionAsync();
-              } catch (error) {
-                // Haptics may not be available
-              }
-              router.push('/people');
-            }}
-          >
-            <MaterialCommunityIcons name="account-group-outline" size={24} color="#fff" />
-            <Text style={styles.navText}>People</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.navItem}
-            onPress={async () => {
-              try {
-                await Haptics.selectionAsync();
-              } catch (error) {
-                // Haptics may not be available
-              }
-              if (user) {
-                router.push({
-                  pathname: '/profile/[userId]',
-                  params: { userId: user.id }
-                });
-              } else {
-                Alert.alert('Not Logged In', 'Please sign in to view your profile.');
-              }
-            }}
-          >
-            <View style={styles.profileAvatarContainer}>
-              {userAvatar ? (
-                <Image
-                  key={userAvatar}
-                  source={{ uri: userAvatar }}
-                  style={styles.profileAvatar}
-                  cachePolicy="memory-disk"
-                />
-              ) : (
-                <View style={styles.profileAvatarPlaceholder}>
-                  <Text style={styles.profileAvatarText}>👤</Text>
-                </View>
-              )}
-            </View>
-            <Text style={styles.navText}>Profile</Text>
+            <MaterialCommunityIcons name="close" size={20} color="#666" />
           </TouchableOpacity>
         </View>
-      </View>
+      )}
+
+      {/* New Figma UI: BottomNav */}
+      <BottomNav
+        currentTab={currentNavTab}
+        onTabChange={(tab) => {
+          setCurrentNavTab(tab);
+
+          // Handle navigation based on tab
+          if (tab === 'home') {
+            handleHomePress();
+          } else if (tab === 'explore') {
+            // Explore functionality - placeholder for now
+            logger.log('Explore tab pressed');
+          } else if (tab === 'people') {
+            // Navigate to people search page
+            router.push('/people');
+          } else if (tab === 'profile') {
+            // Navigate to user profile
+            if (user) {
+              router.push({
+                pathname: '/profile/[userId]',
+                params: { userId: user.id }
+              });
+            } else {
+              Alert.alert('Not Logged In', 'Please sign in to view your profile.');
+            }
+          }
+        }}
+        onCameraPress={() => router.push('/blip/record')}
+        userAvatarUrl={userAvatar}
+        username={username}
+      />
 
       {/* Loading Overlay - Disabled to prevent blocking UI while driving */}
       {/* {isLoadingBlips && (
@@ -1729,25 +1749,6 @@ export default function MapScreen() {
           />
         </View>
       )}
-
-
-      {/* Floating Drop Button */}
-      <TouchableOpacity
-        style={[
-          styles.floatingDropButton,
-          isZoomedIn && styles.floatingDropButtonLarge
-        ]}
-        onPress={handleDropBlip}
-        accessibilityLabel={isZoomedIn ? "Record a blip" : "Drop a blip at your location"}
-        accessibilityRole="button"
-        accessibilityHint={isZoomedIn ? "Opens camera to record a video blip" : "Zooms to your location to drop a blip"}
-      >
-        <RNImage
-          source={require('../assets/blip-icon.png')}
-          style={[styles.dropIcon, isZoomedIn && styles.dropIconLarge]}
-          resizeMode="contain"
-        />
-      </TouchableOpacity>
 
       {/* Cluster Selection Modal */}
       <Modal
@@ -1980,6 +1981,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 8,
+    elevation: 10,
+    zIndex: 101,
   },
   searchResultsList: {
     maxHeight: 300,
@@ -2227,6 +2230,17 @@ const styles = StyleSheet.create({
   pinContainer: {
     alignItems: 'center',
   },
+  avatarGradientBorder: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
+  },
   avatarCircle: {
     width: 50,
     height: 50,
@@ -2234,16 +2248,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 3,
-    borderColor: '#FF69B4',
     overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 3.84,
-  },
-  scheduledAvatarCircle: {
-    borderColor: '#FFD700',
   },
   pinPoint: {
     width: 0,
@@ -2257,9 +2262,6 @@ const styles = StyleSheet.create({
     borderRightColor: 'transparent',
     borderTopColor: '#FF69B4',
     marginTop: -3,
-  },
-  scheduledPinPoint: {
-    borderTopColor: '#FFD700',
   },
   avatarImage: {
     width: '100%',
@@ -2674,5 +2676,44 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(66, 133, 244, 0.2)',
     borderWidth: 1,
     borderColor: 'rgba(66, 133, 244, 0.5)',
+  },
+  // Category Filter Indicator
+  categoryFilterIndicator: {
+    position: 'absolute',
+    top: 170,
+    left: 16,
+    right: 16,
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+    zIndex: 98,
+  },
+  categoryFilterContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  categoryFilterText: {
+    fontSize: 14,
+    color: '#666',
+    fontWeight: '500',
+  },
+  categoryFilterName: {
+    color: '#FF6B9D',
+    fontWeight: '700',
+  },
+  categoryFilterClose: {
+    padding: 4,
+    marginLeft: 8,
   },
 });

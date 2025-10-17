@@ -342,14 +342,19 @@ export default function CommentsBottomSheet({
           onPress={onClose}
         />
 
-        <Animated.View
-          style={[
-            styles.container,
-            {
-              transform: [{ translateY }],
-            },
-          ]}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ justifyContent: 'flex-end' }}
+          keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
         >
+          <Animated.View
+            style={[
+              styles.container,
+              {
+                transform: [{ translateY }],
+              },
+            ]}
+          >
           {/* Handle Bar */}
           <View style={styles.handleBar} />
 
@@ -424,54 +429,50 @@ export default function CommentsBottomSheet({
             />
           )}
 
-          {/* Comment Input with Keyboard Avoidance */}
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'position' : 'height'}
-            keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
-          >
-            {replyingTo && (
-              <View style={styles.replyingToContainer}>
-                <Text style={styles.replyingToText}>
-                  Replying to @{replyingTo.user?.username}
-                </Text>
-                <TouchableOpacity onPress={() => setReplyingTo(null)}>
-                  <Text style={styles.cancelReplyText}>×</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            <View style={styles.inputContainer}>
-              <TextInput
-                style={styles.input}
-                placeholder={
-                  !canComment && !isOwner
-                    ? 'Must be at location to comment'
-                    : 'Add a comment...'
-                }
-                placeholderTextColor="#999"
-                value={commentText}
-                onChangeText={setCommentText}
-                multiline
-                maxLength={500}
-                editable={canComment || isOwner}
-              />
-              <TouchableOpacity
-                style={[
-                  styles.sendButton,
-                  (!commentText.trim() || isSubmitting) && styles.sendButtonDisabled,
-                ]}
-                onPress={handleSubmitComment}
-                disabled={!commentText.trim() || isSubmitting}
-              >
-                {isSubmitting ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Text style={styles.sendButtonText}>→</Text>
-                )}
+          {/* Comment Input */}
+          {replyingTo && (
+            <View style={styles.replyingToContainer}>
+              <Text style={styles.replyingToText}>
+                Replying to @{replyingTo.user?.username}
+              </Text>
+              <TouchableOpacity onPress={() => setReplyingTo(null)}>
+                <Text style={styles.cancelReplyText}>×</Text>
               </TouchableOpacity>
             </View>
-          </KeyboardAvoidingView>
+          )}
+
+          <View style={styles.inputContainer}>
+            <TextInput
+              style={styles.input}
+              placeholder={
+                !canComment && !isOwner
+                  ? 'Must be at location to comment'
+                  : 'Add a comment...'
+              }
+              placeholderTextColor="#999"
+              value={commentText}
+              onChangeText={setCommentText}
+              multiline
+              maxLength={500}
+              editable={canComment || isOwner}
+            />
+            <TouchableOpacity
+              style={[
+                styles.sendButton,
+                (!commentText.trim() || isSubmitting) && styles.sendButtonDisabled,
+              ]}
+              onPress={handleSubmitComment}
+              disabled={!commentText.trim() || isSubmitting}
+            >
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.sendButtonText}>→</Text>
+              )}
+            </TouchableOpacity>
+          </View>
         </Animated.View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );

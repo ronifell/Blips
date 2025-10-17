@@ -13,6 +13,7 @@ import {
   ActivityIndicator,
   TextInput,
   ScrollView,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -27,7 +28,12 @@ import { useAuth } from '../../lib/contexts/AuthContext';
 import { uploadProfileImage } from '../../lib/services/storage';
 import { getBlipLikes } from '../../lib/services/blips';
 import { getOrCreateConversation } from '../../lib/services/messages';
+import { getBlipCommentCount } from '../../lib/services/comments';
 import { logger } from '@/lib/utils/logger';
+import { getUserCategoriesWithCounts, createCategory, deleteCategory, assignBlipToCategory } from '../../services/categoryService';
+import { CategoryWithBlipCount } from '../../types/category';
+import CategoryCard from '../../components/CategoryCard';
+import * as Haptics from 'expo-haptics';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 48) / 2;
@@ -41,6 +47,24 @@ function formatCount(count: number): string {
     return (count / 1000).toFixed(1) + 'K';
   }
   return count.toString();
+}
+
+// Format date for display (e.g., "2d ago", "3w ago", "Jan 15")
+function formatDate(dateString: string): string {
+  const date = new Date(dateString);
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return '1d';
+  if (diffDays < 7) return `${diffDays}d`;
+  if (diffDays < 30) return `${Math.floor(diffDays / 7)}w`;
+  if (diffDays < 365) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${months[date.getMonth()]} ${date.getDate()}`;
+  }
+  return date.getFullYear().toString();
 }
 
 // BlipCard component with thumbnail preview and peak functionality
@@ -165,15 +189,27 @@ function BlipCard({ blip, isOwnProfile }: { blip: UserBlip; isOwnProfile: boolea
           )}
         </View>
 
-        {/* Stats: Likes and Views */}
-        <View style={styles.blipStats}>
-          <View style={styles.blipStat}>
-            <Text style={styles.blipStatIcon}>❤️</Text>
-            <Text style={styles.blipStatText}>{formatCount(blip.likes_count || 0)}</Text>
+        {/* Stats: Likes, Comments, Views, Date in 2x2 grid */}
+        <View style={styles.blipStatsContainer}>
+          <View style={styles.blipStatsRow}>
+            <View style={styles.blipStat}>
+              <Text style={styles.blipStatIcon}>❤️</Text>
+              <Text style={styles.blipStatText}>{formatCount(blip.likes_count || 0)}</Text>
+            </View>
+            <View style={styles.blipStat}>
+              <Text style={styles.blipStatIcon}>💬</Text>
+              <Text style={styles.blipStatText}>{formatCount(blip.comment_count || 0)}</Text>
+            </View>
           </View>
-          <View style={styles.blipStat}>
-            <Text style={styles.blipStatIcon}>💬</Text>
-            <Text style={styles.blipStatText}>{formatCount(blip.views_count || 0)}</Text>
+          <View style={styles.blipStatsRow}>
+            <View style={styles.blipStat}>
+              <Text style={styles.blipStatIcon}>👁️</Text>
+              <Text style={styles.blipStatText}>{formatCount(blip.views_count || 0)}</Text>
+            </View>
+            <View style={styles.blipStat}>
+              <Text style={styles.blipStatIcon}>📅</Text>
+              <Text style={styles.blipStatText}>{formatDate(blip.created_at)}</Text>
+            </View>
           </View>
         </View>
 
@@ -238,6 +274,8 @@ interface UserBlip {
   location_name?: string;
   is_viewed?: boolean;
   likes_count?: number;
+  comment_count?: number;
+  created_at: string;
 }
 
 export default function ProfileScreen() {
@@ -248,6 +286,8 @@ export default function ProfileScreen() {
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [blips, setBlips] = useState<UserBlip[]>([]);
+  const [categories, setCategories] = useState<CategoryWithBlipCount[]>([]);
+  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string | null>(null);
   const [followersCount, setFollowersCount] = useState(0);
   const [friendsCount, setFriendsCount] = useState(0);
   const [isFollowing, setIsFollowing] = useState(false);
@@ -257,6 +297,15 @@ export default function ProfileScreen() {
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Category management modal states
+  const [showAddCategoryModal, setShowAddCategoryModal] = useState(false);
+  const [showDeleteCategoryModal, setShowDeleteCategoryModal] = useState(false);
+  const [categoryToDelete, setCategoryToDelete] = useState<CategoryWithBlipCount | null>(null);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryIcon, setNewCategoryIcon] = useState('📁');
+  const [newCategoryColor, setNewCategoryColor] = useState('#2DD4BF');
+  const [customHexInput, setCustomHexInput] = useState('');
 
   // Report modal state
   const [showReportModal, setShowReportModal] = useState(false);
@@ -344,6 +393,7 @@ export default function ProfileScreen() {
           ...blip,
           location_name: 'Loading location...',
           likes_count: 0,
+          comment_count: 0,
         }));
         setBlips(blipsWithLocation);
 
@@ -353,10 +403,15 @@ export default function ProfileScreen() {
         // OPTIMIZED: Batch geocoding and deduplicate coordinates
         (async () => {
           try {
-            // Step 1: Get all likes counts in parallel (non-blocking)
+            // Step 1: Get all likes counts and comment counts in parallel (non-blocking)
             const likesPromises = blipsData.map(blip => getBlipLikes(blip.id));
-            const likesResults = await Promise.all(likesPromises);
+            const commentsPromises = blipsData.map(blip => getBlipCommentCount(blip.id));
+            const [likesResults, commentsResults] = await Promise.all([
+              Promise.all(likesPromises),
+              Promise.all(commentsPromises)
+            ]);
             const likesMap = new Map(blipsData.map((blip, i) => [blip.id, likesResults[i].count]));
+            const commentsMap = new Map(blipsData.map((blip, i) => [blip.id, commentsResults[i]]));
 
             // Step 2: Deduplicate coordinates (round to 3 decimal places ≈ 111m precision)
             // Multiple blips at same/nearby location = 1 API call
@@ -400,13 +455,14 @@ export default function ProfileScreen() {
               await Promise.all(geocodePromises);
             }
 
-            // Step 4: Update all blips with cached location names and likes
+            // Step 4: Update all blips with cached location names, likes, and comments
             setBlips(prev => {
               return prev.map(blip => {
                 const coordKey = `${blip.latitude.toFixed(3)},${blip.longitude.toFixed(3)}`;
                 return {
                   ...blip,
                   likes_count: likesMap.get(blip.id) || 0,
+                  comment_count: commentsMap.get(blip.id) || 0,
                   location_name: coordsCache.get(coordKey) || 'Unknown Location',
                 };
               });
@@ -415,6 +471,15 @@ export default function ProfileScreen() {
             logger.error('Error in background loading:', error);
           }
         })();
+      }
+
+      // Load categories with blip counts
+      try {
+        const userCategories = await getUserCategoriesWithCounts(userId);
+        setCategories(userCategories);
+      } catch (categoryError) {
+        logger.error('Error loading categories:', categoryError);
+        // Don't fail the whole profile load if categories fail
       }
 
       // Load followers count
@@ -908,10 +973,170 @@ export default function ProfileScreen() {
     }
   };
 
-  // Sort blips based on selected option - MUST be before any conditional returns
-  const sortedBlips = useMemo(() => {
-    const blipsCopy = [...blips];
+  // Category management handlers
+  const handleCustomHexInput = (text: string) => {
+    // Remove any non-hex characters and ensure it starts with #
+    let cleaned = text.toUpperCase().replace(/[^0-9A-F#]/g, '');
 
+    // Ensure it starts with #
+    if (cleaned.length > 0 && !cleaned.startsWith('#')) {
+      cleaned = '#' + cleaned;
+    }
+
+    // Limit to 7 characters (#RRGGBB)
+    if (cleaned.length > 7) {
+      cleaned = cleaned.substring(0, 7);
+    }
+
+    setCustomHexInput(cleaned);
+
+    // If valid hex color, update the selected color
+    if (/^#[0-9A-F]{6}$/.test(cleaned)) {
+      setNewCategoryColor(cleaned);
+    }
+  };
+
+  const handleAddCategory = async () => {
+    if (!currentUser) return;
+
+    if (!newCategoryName.trim()) {
+      Alert.alert('Error', 'Please enter a category name.');
+      return;
+    }
+
+    try {
+      await createCategory(currentUser.id, {
+        name: newCategoryName.trim(),
+        color: newCategoryColor,
+        icon: newCategoryIcon,
+        order_index: categories.length,
+      });
+
+      // Reload categories
+      const userCategories = await getUserCategoriesWithCounts(currentUser.id);
+      setCategories(userCategories);
+
+      // Reset form and close modal
+      setNewCategoryName('');
+      setNewCategoryIcon('📁');
+      setNewCategoryColor('#2DD4BF');
+      setCustomHexInput('');
+      setShowAddCategoryModal(false);
+
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert('Success', 'Category created!');
+    } catch (error) {
+      logger.error('Error creating category:', error);
+      Alert.alert('Error', 'Failed to create category. Please try again.');
+    }
+  };
+
+  const handleDeleteCategory = async () => {
+    if (!currentUser || !categoryToDelete) return;
+
+    try {
+      // Find the General category
+      const generalCategory = categories.find(cat => cat.name.toLowerCase() === 'general');
+      if (!generalCategory) {
+        Alert.alert('Error', 'General category not found.');
+        return;
+      }
+
+      // Get all blips in this category and reassign to General
+      const { data: blipsInCategory } = await supabase
+        .from('blips')
+        .select('id')
+        .eq('category_id', categoryToDelete.id)
+        .eq('user_id', currentUser.id);
+
+      if (blipsInCategory && blipsInCategory.length > 0) {
+        // Reassign all blips to General category
+        for (const blip of blipsInCategory) {
+          await assignBlipToCategory(blip.id, generalCategory.id);
+        }
+      }
+
+      // Delete the category
+      await deleteCategory(categoryToDelete.id);
+
+      // Reload categories and blips
+      const userCategories = await getUserCategoriesWithCounts(currentUser.id);
+      setCategories(userCategories);
+      await loadProfileData();
+
+      // Close modal
+      setShowDeleteCategoryModal(false);
+      setCategoryToDelete(null);
+
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert('Success', `Category deleted. ${blipsInCategory?.length || 0} blips moved to General.`);
+    } catch (error) {
+      logger.error('Error deleting category:', error);
+      Alert.alert('Error', 'Failed to delete category. Please try again.');
+    }
+  };
+
+  const handleCategoryPress = async (category: CategoryWithBlipCount) => {
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    // Toggle filter: if clicking same category, clear filter; otherwise set new filter
+    if (selectedCategoryFilter === category.id) {
+      setSelectedCategoryFilter(null);
+    } else {
+      setSelectedCategoryFilter(category.id);
+    }
+  };
+
+  const handleCategoryLongPress = (category: CategoryWithBlipCount) => {
+    if (!isOwnProfile || category.name.toLowerCase() === 'general') return;
+
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          options: ['Cancel', 'Delete Category'],
+          destructiveButtonIndex: 1,
+          cancelButtonIndex: 0,
+        },
+        (buttonIndex) => {
+          if (buttonIndex === 1) {
+            setCategoryToDelete(category);
+            setShowDeleteCategoryModal(true);
+          }
+        }
+      );
+    } else {
+      Alert.alert(
+        'Delete Category',
+        `Are you sure you want to delete "${category.name}"? All blips will be moved to General.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: () => {
+              setCategoryToDelete(category);
+              setShowDeleteCategoryModal(true);
+            },
+          },
+        ]
+      );
+    }
+  };
+
+  // Sort and filter blips based on selected options - MUST be before any conditional returns
+  const sortedBlips = useMemo(() => {
+    let blipsCopy = [...blips];
+
+    // First, filter by category if one is selected
+    if (selectedCategoryFilter) {
+      blipsCopy = blipsCopy.filter(blip => blip.category_id === selectedCategoryFilter);
+    }
+
+    // Then sort the filtered results
     if (sortBy === 'newest') {
       return blipsCopy; // Already sorted by created_at desc
     } else if (sortBy === 'most_liked') {
@@ -935,7 +1160,7 @@ export default function ProfileScreen() {
     }
 
     return blipsCopy;
-  }, [blips, sortBy, userLocation]);
+  }, [blips, sortBy, userLocation, selectedCategoryFilter]);
 
   // Show loading state with proper UI
   if (isLoading) {
@@ -1069,6 +1294,12 @@ export default function ProfileScreen() {
             <Text style={styles.bio}>{profile.bio}</Text>
           )}
 
+          {/* Total Blips Stat */}
+          <View style={styles.totalBlipsContainer}>
+            <Text style={styles.totalBlipsNumber}>{formatCount(blips.length)}</Text>
+            <Text style={styles.totalBlipsLabel}>Total Blips</Text>
+          </View>
+
           {/* Action Buttons */}
           {!isOwnProfile && (
             <View style={styles.actionButtons}>
@@ -1111,6 +1342,81 @@ export default function ProfileScreen() {
             </TouchableOpacity>
           )}
         </View>
+
+      {/* Categories Section */}
+      {categories.length > 0 && (
+        <View style={styles.categoriesSection}>
+          <View style={styles.categoriesHeader}>
+            <Text style={styles.categoriesTitle}>Categories</Text>
+            {isOwnProfile && (
+              <TouchableOpacity
+                style={styles.addCategoryButton}
+                onPress={() => setShowAddCategoryModal(true)}
+              >
+                <Text style={styles.addCategoryIcon}>+</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {/* Show active filter indicator */}
+          {selectedCategoryFilter && (
+            <View style={styles.categoryFilterIndicator}>
+              <Text style={styles.categoryFilterText}>
+                Showing: {categories.find(c => c.id === selectedCategoryFilter)?.name || 'Category'}
+              </Text>
+              <TouchableOpacity
+                style={styles.categoryFilterClear}
+                onPress={() => setSelectedCategoryFilter(null)}
+              >
+                <Text style={styles.categoryFilterClearText}>Clear</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.categoriesScrollContent}
+          >
+            {categories.map((category) => (
+              <TouchableOpacity
+                key={category.id}
+                onPress={() => handleCategoryPress(category)}
+                onLongPress={() => handleCategoryLongPress(category)}
+                activeOpacity={0.8}
+                style={[
+                  selectedCategoryFilter === category.id && styles.categoryCardActive
+                ]}
+              >
+                <CategoryCard
+                  category={category}
+                  onPress={() => handleCategoryPress(category)}
+                  onOpenInMap={() => {
+                    // Navigate to map with category filter
+                    router.push({
+                      pathname: '/tabs',
+                      params: {
+                        filterUserId: userId,
+                        filterUsername: profile?.username || '',
+                        categoryId: category.id,
+                        categoryName: category.name,
+                      },
+                    });
+                  }}
+                  onDelete={
+                    isOwnProfile && category.name.toLowerCase() !== 'general'
+                      ? () => {
+                          setCategoryToDelete(category);
+                          setShowDeleteCategoryModal(true);
+                        }
+                      : undefined
+                  }
+                />
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      )}
 
       {/* Sorting and Map Controls */}
       <View style={styles.controlsContainer}>
@@ -1160,10 +1466,13 @@ export default function ProfileScreen() {
           </TouchableOpacity>
         </View>
 
-        <TouchableOpacity style={styles.mapButton} onPress={handleViewOnMap}>
-          <Text style={styles.mapButtonIcon}>🗺️</Text>
-          <Text style={styles.mapButtonText}>View all Blips on map</Text>
-        </TouchableOpacity>
+        {/* View all Blips on map - only show for other users' profiles */}
+        {!isOwnProfile && (
+          <TouchableOpacity style={styles.mapButton} onPress={handleViewOnMap}>
+            <Text style={styles.mapButtonIcon}>🗺️</Text>
+            <Text style={styles.mapButtonText}>View all Blips on map</Text>
+          </TouchableOpacity>
+        )}
 
         {/* Scheduled Blips button - only show on own profile */}
         {isOwnProfile && (
@@ -1372,6 +1681,146 @@ export default function ProfileScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Add Category Modal */}
+      <Modal
+        visible={showAddCategoryModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowAddCategoryModal(false)}
+      >
+        <View style={styles.reportModalOverlay}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={{ width: '85%' }}
+          >
+            <View style={styles.reportModalContent}>
+            <View style={styles.reportModalHeader}>
+              <Text style={styles.reportModalTitle}>Add Category</Text>
+              <TouchableOpacity
+                style={styles.reportModalClose}
+                onPress={() => {
+                  setShowAddCategoryModal(false);
+                  setNewCategoryName('');
+                  setNewCategoryIcon('📁');
+                  setNewCategoryColor('#2DD4BF');
+                }}
+              >
+                <Text style={styles.reportModalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.reportModalBody}>
+              <Text style={styles.reportLabel}>Category Name:</Text>
+              <TextInput
+                style={[styles.reportDetailsInput, { minHeight: 50, marginBottom: 16 }]}
+                placeholder="Enter category name"
+                placeholderTextColor="#999"
+                value={newCategoryName}
+                onChangeText={setNewCategoryName}
+                autoFocus
+              />
+
+              <Text style={styles.reportLabel}>Color:</Text>
+              <View style={styles.colorPickerContainer}>
+                {['#2DD4BF', '#FF6B9D', '#FFA06B', '#9B59B6', '#3498DB', '#E74C3C', '#F1C40F', '#2ECC71', '#FF5722', '#795548', '#607D8B', '#00BCD4', '#009688', '#4CAF50', '#8BC34A', '#CDDC39', '#FFEB3B', '#FFC107', '#FF9800', '#E91E63', '#673AB7', '#3F51B5', '#2196F3', '#03A9F4'].map((color) => (
+                  <TouchableOpacity
+                    key={color}
+                    style={[
+                      styles.colorButton,
+                      { backgroundColor: color },
+                      newCategoryColor === color && styles.colorButtonSelected
+                    ]}
+                    onPress={() => {
+                      setNewCategoryColor(color);
+                      setCustomHexInput(''); // Clear custom input when preset is selected
+                    }}
+                  />
+                ))}
+              </View>
+
+              <Text style={[styles.reportLabel, { marginTop: 16 }]}>Or enter a custom color:</Text>
+              <View style={styles.customColorContainer}>
+                <TextInput
+                  style={styles.customColorInput}
+                  placeholder="#RRGGBB"
+                  placeholderTextColor="#999"
+                  value={customHexInput}
+                  onChangeText={handleCustomHexInput}
+                  maxLength={7}
+                  autoCapitalize="characters"
+                />
+                <View style={[styles.colorPreview, { backgroundColor: newCategoryColor }]} />
+              </View>
+            </ScrollView>
+
+            <TouchableOpacity
+              style={[
+                styles.reportSubmitButton,
+                !newCategoryName.trim() && styles.reportSubmitButtonDisabled
+              ]}
+              onPress={handleAddCategory}
+              disabled={!newCategoryName.trim()}
+            >
+              <Text style={styles.reportSubmitButtonText}>Create Category</Text>
+            </TouchableOpacity>
+          </View>
+          </KeyboardAvoidingView>
+        </View>
+      </Modal>
+
+      {/* Delete Category Confirmation Modal */}
+      <Modal
+        visible={showDeleteCategoryModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowDeleteCategoryModal(false)}
+      >
+        <View style={styles.reportModalOverlay}>
+          <View style={[styles.reportModalContent, { maxHeight: '40%' }]}>
+            <View style={styles.reportModalHeader}>
+              <Text style={styles.reportModalTitle}>Delete Category</Text>
+              <TouchableOpacity
+                style={styles.reportModalClose}
+                onPress={() => {
+                  setShowDeleteCategoryModal(false);
+                  setCategoryToDelete(null);
+                }}
+              >
+                <Text style={styles.reportModalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ paddingVertical: 20 }}>
+              <Text style={styles.deleteConfirmText}>
+                Are you sure you want to delete "{categoryToDelete?.name}"?
+              </Text>
+              <Text style={styles.deleteWarningText}>
+                All blips in this category will be moved to General.
+              </Text>
+            </View>
+
+            <View style={styles.deleteModalButtons}>
+              <TouchableOpacity
+                style={[styles.reportSubmitButton, styles.cancelButton]}
+                onPress={() => {
+                  setShowDeleteCategoryModal(false);
+                  setCategoryToDelete(null);
+                }}
+              >
+                <Text style={[styles.reportSubmitButtonText, styles.cancelButtonText]}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.reportSubmitButton, styles.deleteButton]}
+                onPress={handleDeleteCategory}
+              >
+                <Text style={styles.reportSubmitButtonText}>Delete</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1434,7 +1883,7 @@ const styles = StyleSheet.create({
   profileSection: {
     backgroundColor: '#fff',
     paddingHorizontal: 20,
-    paddingVertical: 24,
+    paddingVertical: 28,
   },
   statsRow: {
     flexDirection: 'row',
@@ -1550,7 +1999,28 @@ const styles = StyleSheet.create({
     color: '#666',
     textAlign: 'center',
     lineHeight: 20,
+    marginBottom: 16,
+  },
+  totalBlipsContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    backgroundColor: '#F8F8F8',
+    borderRadius: 12,
     marginBottom: 20,
+  },
+  totalBlipsNumber: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    color: '#FF6B9D',
+  },
+  totalBlipsLabel: {
+    fontSize: 14,
+    color: '#666',
+    fontWeight: '600',
   },
   actionButtons: {
     flexDirection: 'row',
@@ -1622,6 +2092,24 @@ const styles = StyleSheet.create({
     color: '#333',
     fontSize: 16,
     fontWeight: '600',
+  },
+  categoriesSection: {
+    backgroundColor: '#fff',
+    paddingHorizontal: 20,
+    paddingVertical: 20,
+    marginTop: 8,
+  },
+  categoriesTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#333',
+    marginBottom: 16,
+  },
+  categoriesGrid: {
+    flexDirection: 'column',
+  },
+  categoriesScrollContent: {
+    paddingRight: 20,
   },
   controlsContainer: {
     backgroundColor: '#fff',
@@ -1764,23 +2252,27 @@ const styles = StyleSheet.create({
     fontSize: 48,
     color: '#fff',
   },
-  blipStats: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  blipStatsContainer: {
     paddingHorizontal: 12,
     paddingVertical: 8,
-    gap: 12,
+    gap: 6,
+  },
+  blipStatsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   blipStat: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    flex: 1,
   },
   blipStatIcon: {
-    fontSize: 14,
+    fontSize: 12,
   },
   blipStatText: {
-    fontSize: 12,
+    fontSize: 11,
     color: '#666',
     fontWeight: '600',
   },
@@ -1944,5 +2436,155 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: 'bold',
+  },
+  // Category management styles
+  categoriesHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  addCategoryButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FF6B9D',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 3,
+    elevation: 3,
+  },
+  addCategoryIcon: {
+    fontSize: 24,
+    color: '#fff',
+    fontWeight: 'bold',
+  },
+  categoryFilterIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F0F0F0',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 20,
+    marginBottom: 16,
+  },
+  categoryFilterText: {
+    fontSize: 14,
+    color: '#333',
+    fontWeight: '600',
+  },
+  categoryFilterClear: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    backgroundColor: '#FF6B9D',
+    borderRadius: 12,
+  },
+  categoryFilterClearText: {
+    fontSize: 12,
+    color: '#fff',
+    fontWeight: '600',
+  },
+  categoryCardWrapper: {
+    width: '100%',
+    marginBottom: 12,
+  },
+  categoryCardActive: {
+    transform: [{ scale: 0.95 }],
+    opacity: 0.8,
+  },
+  iconPickerContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 16,
+  },
+  iconButton: {
+    width: 50,
+    height: 50,
+    borderRadius: 8,
+    backgroundColor: '#F5F5F5',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  iconButtonSelected: {
+    backgroundColor: '#FFE8F0',
+    borderColor: '#FF6B9D',
+  },
+  iconButtonText: {
+    fontSize: 24,
+  },
+  colorPickerContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+    marginBottom: 16,
+  },
+  colorButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 3,
+    borderColor: 'transparent',
+  },
+  colorButtonSelected: {
+    borderColor: '#333',
+    borderWidth: 3,
+  },
+  customColorContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 16,
+  },
+  customColorInput: {
+    flex: 1,
+    backgroundColor: '#F5F5F5',
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 15,
+    color: '#333',
+    fontWeight: '600',
+    minHeight: 50,
+  },
+  colorPreview: {
+    width: 50,
+    height: 50,
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: '#DDD',
+  },
+  deleteConfirmText: {
+    fontSize: 16,
+    color: '#333',
+    fontWeight: '600',
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  deleteWarningText: {
+    fontSize: 14,
+    color: '#666',
+    textAlign: 'center',
+  },
+  deleteModalButtons: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 10,
+  },
+  cancelButton: {
+    flex: 1,
+    backgroundColor: '#E0E0E0',
+  },
+  cancelButtonText: {
+    color: '#333',
+  },
+  deleteButton: {
+    flex: 1,
+    backgroundColor: '#E74C3C',
   },
 });

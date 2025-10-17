@@ -28,6 +28,7 @@ export interface Blip {
   scheduled_at: string | null;
   delete_at: string | null;
   is_scheduled: boolean;
+  category_id: string | null;
   created_at: string;
   updated_at: string;
 }

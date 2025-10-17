@@ -8,12 +8,16 @@ import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
+import * as MediaLibrary from 'expo-media-library';
+import * as FileSystem from 'expo-file-system/legacy';
 import { Picker } from '@react-native-picker/picker';
 import { logger } from '@/lib/utils/logger';
 import { generateSignedUrl, extractFilePath } from '../../lib/services/storage';
 import CommentsBottomSheet from '../../components/CommentsBottomSheet';
 import { getBlipCommentCount } from '../../lib/services/comments';
 import { formatBlipTime } from '@/lib/utils/time';
+import { getUserCategories } from '../../services/categoryService';
+import { Category } from '../../types/category';
 
 export default function BlipViewer() {
   const router = useRouter();
@@ -49,6 +53,9 @@ export default function BlipViewer() {
   const [showComments, setShowComments] = useState(false);
   const [commentCount, setCommentCount] = useState(0);
   const [blipVisibility, setBlipVisibility] = useState<string | null>(null);
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [currentCategoryId, setCurrentCategoryId] = useState<string | null>(null);
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;
@@ -147,6 +154,11 @@ export default function BlipViewer() {
           await loadLikeData();
           await loadCommentCount();
           setHasViewedBlip(true);
+        }
+
+        // Load categories for own blips
+        if (isOwnBlip) {
+          await loadCategories();
         }
 
         // Data loaded successfully
@@ -271,6 +283,149 @@ export default function BlipViewer() {
     }
   };
 
+  const loadCategories = async () => {
+    if (!user) return;
+
+    try {
+      // Load user's categories
+      const userCategories = await getUserCategories(user.id);
+      setCategories(userCategories);
+
+      // Load blip's current category
+      const { data } = await supabase
+        .from('blips')
+        .select('category_id')
+        .eq('id', blipId)
+        .single();
+
+      if (data) {
+        setCurrentCategoryId(data.category_id);
+      }
+    } catch (error) {
+      logger.error('Error loading categories:', error);
+    }
+  };
+
+  const handleUpdateCategory = async (categoryId: string | null) => {
+    // Light haptic feedback for category update
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    try {
+      const { error } = await supabase
+        .from('blips')
+        .update({ category_id: categoryId })
+        .eq('id', blipId);
+
+      if (error) throw error;
+
+      // Success haptic feedback
+      try {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (error) {
+        // Haptics may not be available on all devices
+      }
+
+      setCurrentCategoryId(categoryId);
+      setShowCategoryModal(false);
+      Alert.alert('Success', 'Category updated');
+    } catch (error) {
+      logger.error('Error updating category:', error);
+      Alert.alert('Error', 'Failed to update category');
+    }
+  };
+
+  const handleDownload = async () => {
+    // Light haptic feedback for download initiation
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    try {
+      // Validate video URL exists - try signed URL first, then fallback to regular URL
+      let urlToDownload = signedVideoUrl || videoUrl;
+      if (!urlToDownload) {
+        logger.error('📥 [Download] No video URL available for download');
+        Alert.alert('Error', 'Video URL is not available. Please try refreshing the video.');
+        return;
+      }
+
+      logger.log('📥 [Download] Starting download');
+      logger.log('📥 [Download] Using URL type:', signedVideoUrl ? 'signed' : 'direct');
+      logger.log('📥 [Download] URL:', urlToDownload.substring(0, 80) + '...');
+
+      // Request media library permissions
+      const { status } = await MediaLibrary.requestPermissionsAsync();
+      if (status !== 'granted') {
+        logger.error('📥 [Download] Permission denied');
+        Alert.alert('Permission Required', 'Please grant permission to save videos to your device');
+        return;
+      }
+
+      logger.log('📥 [Download] Permission granted, starting download...');
+
+      // Download the video to a temporary location
+      const fileUri = FileSystem.documentDirectory + `blip_${blipId}_${Date.now()}.mp4`;
+      logger.log('📥 [Download] Target file:', fileUri);
+
+      const downloadResult = await FileSystem.downloadAsync(
+        urlToDownload,
+        fileUri
+      );
+
+      logger.log('📥 [Download] Download complete. Status:', downloadResult.status);
+      logger.log('📥 [Download] Downloaded to:', downloadResult.uri);
+
+      if (downloadResult.status !== 200) {
+        logger.error('📥 [Download] Download failed with status:', downloadResult.status);
+        throw new Error(`Download failed with status ${downloadResult.status}`);
+      }
+
+      logger.log('📥 [Download] Saving to media library...');
+
+      // Save to media library
+      // Note: The video will appear in the Photos library with its original recording date
+      // because iOS/Android read the embedded metadata from the MP4 file.
+      // This is a platform limitation - the creation date is stored in the video's metadata,
+      // not the file's filesystem timestamp.
+      const asset = await MediaLibrary.createAssetAsync(downloadResult.uri);
+
+      // Try to create album, but don't fail if it already exists
+      try {
+        await MediaLibrary.createAlbumAsync('Blips', asset, false);
+      } catch (albumError) {
+        // Album might already exist, that's fine
+        logger.log('Album might already exist, video still saved');
+      }
+
+      // Success haptic feedback
+      try {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (error) {
+        // Haptics may not be available on all devices
+      }
+
+      logger.log('📥 [Download] Success! Video saved to device');
+      Alert.alert('Success', 'Video saved to your device');
+    } catch (error: any) {
+      logger.error('📥 [Download] Error:', error);
+      logger.error('📥 [Download] Error message:', error?.message);
+      logger.error('📥 [Download] Error stack:', error?.stack);
+
+      // Show detailed error to user
+      const errorMessage = error?.message || 'Unknown error occurred';
+      Alert.alert(
+        'Download Failed',
+        `Could not download video: ${errorMessage}\n\nPlease check your internet connection and try again.`
+      );
+    }
+  };
+
   const handleLike = async () => {
     // Medium haptic feedback for like toggle
     try {
@@ -317,6 +472,7 @@ export default function BlipViewer() {
   const handleBlipMenu = () => {
     const options = [
       'Cancel',
+      'Edit Category',
       'Make Public',
       'Make Friends Only',
       'Make Private',
@@ -327,21 +483,24 @@ export default function BlipViewer() {
       ActionSheetIOS.showActionSheetWithOptions(
         {
           options,
-          destructiveButtonIndex: 4,
+          destructiveButtonIndex: 5,
           cancelButtonIndex: 0,
         },
         async (buttonIndex) => {
           switch (buttonIndex) {
             case 1:
-              await handleUpdatePrivacy(true, false);
+              setShowCategoryModal(true);
               break;
             case 2:
-              await handleUpdatePrivacy(false, true);
+              await handleUpdatePrivacy(true, false);
               break;
             case 3:
-              await handleUpdatePrivacy(false, false);
+              await handleUpdatePrivacy(false, true);
               break;
             case 4:
+              await handleUpdatePrivacy(false, false);
+              break;
+            case 5:
               handleDeleteBlip();
               break;
           }
@@ -353,6 +512,7 @@ export default function BlipViewer() {
         'Choose an option',
         [
           { text: 'Cancel', style: 'cancel' },
+          { text: 'Edit Category', onPress: () => setShowCategoryModal(true) },
           { text: 'Make Public', onPress: () => handleUpdatePrivacy(true, false) },
           { text: 'Make Friends Only', onPress: () => handleUpdatePrivacy(false, true) },
           { text: 'Make Private', onPress: () => handleUpdatePrivacy(false, false) },
@@ -658,6 +818,16 @@ export default function BlipViewer() {
             </View>
             <Text style={styles.actionCount}>{params.viewCount || 0}</Text>
           </View>
+
+          {/* Download button - only for own blips */}
+          {user?.id === userId && (
+            <TouchableOpacity style={styles.actionButton} onPress={handleDownload}>
+              <View style={styles.actionIconContainer}>
+                <Text style={styles.actionIcon}>⬇️</Text>
+              </View>
+              <Text style={styles.actionCount}>Save</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {distanceInFeet > 0 && (
@@ -747,6 +917,58 @@ export default function BlipViewer() {
             </TouchableOpacity>
           </TouchableOpacity>
         </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Category Selection Modal */}
+      <Modal
+        visible={showCategoryModal}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => setShowCategoryModal(false)}
+      >
+        <TouchableOpacity
+          activeOpacity={1}
+          style={styles.modalOverlay}
+          onPress={() => setShowCategoryModal(false)}
+        >
+          <TouchableOpacity activeOpacity={1} onPress={(e) => e.stopPropagation()}>
+            <View style={styles.modalContent}>
+              <Text style={styles.modalTitle}>Select Category</Text>
+
+              <ScrollView style={styles.categoryList} showsVerticalScrollIndicator={false}>
+                {categories.map((category) => (
+                  <TouchableOpacity
+                    key={category.id}
+                    style={[
+                      styles.categoryOption,
+                      currentCategoryId === category.id && styles.categoryOptionSelected,
+                    ]}
+                    onPress={() => handleUpdateCategory(category.id)}
+                  >
+                    <View style={styles.categoryOptionContent}>
+                      <View style={styles.categoryOptionLeft}>
+                        {category.icon && (
+                          <Text style={styles.categoryOptionIcon}>{category.icon}</Text>
+                        )}
+                        <Text style={styles.categoryOptionName}>{category.name}</Text>
+                      </View>
+                      {currentCategoryId === category.id && (
+                        <Text style={styles.categoryCheckmark}>✓</Text>
+                      )}
+                    </View>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+
+              <TouchableOpacity
+                style={[styles.modalButton, styles.cancelButton]}
+                onPress={() => setShowCategoryModal(false)}
+              >
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </TouchableOpacity>
       </Modal>
 
       {/* Comments Bottom Sheet */}
@@ -1110,5 +1332,47 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: '600',
+  },
+  // Category Modal
+  categoryList: {
+    maxHeight: 400,
+    marginBottom: 16,
+  },
+  categoryOption: {
+    backgroundColor: '#F5F5F5',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 8,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  categoryOptionSelected: {
+    backgroundColor: '#FFF0F5',
+    borderColor: '#FF6B9D',
+  },
+  categoryOptionContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  categoryOptionLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  categoryOptionIcon: {
+    fontSize: 24,
+  },
+  categoryOptionName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#333',
+    flex: 1,
+  },
+  categoryCheckmark: {
+    fontSize: 20,
+    color: '#FF6B9D',
+    fontWeight: 'bold',
   },
 });

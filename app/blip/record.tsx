@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, Modal } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, Modal, ScrollView } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Video, ResizeMode } from 'expo-av';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -7,11 +7,13 @@ import * as Location from 'expo-location';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { uploadVideo } from '../../lib/services/storage';
 import { createBlip } from '../../lib/services/blips';
 import { supabase } from '../../lib/supabase';
 import { logger } from '../../lib/utils/logger';
+import { getUserCategories } from '../../services/categoryService';
+import { Category } from '../../types/category';
 
 export default function RecordScreen() {
   const router = useRouter();
@@ -28,6 +30,8 @@ export default function RecordScreen() {
   const [isVerified, setIsVerified] = useState(false);
   const [maxDuration, setMaxDuration] = useState(30); // Default 30s for regular users
   const [capturedLocation, setCapturedLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const cameraRef = useRef<CameraView>(null);
   const videoRef = useRef<Video>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -58,6 +62,18 @@ export default function RecordScreen() {
           } else {
             setIsVerified(false);
             setMaxDuration(30); // Regular users get 30 seconds
+          }
+
+          // Load user's categories
+          try {
+            const userCategories = await getUserCategories(user.id);
+            setCategories(userCategories);
+            // Auto-select the first category (General) by default
+            if (userCategories.length > 0) {
+              setSelectedCategory(userCategories[0].id);
+            }
+          } catch (categoryError) {
+            logger.error('Error loading categories:', categoryError);
           }
         }
       } catch (error) {
@@ -305,6 +321,7 @@ export default function RecordScreen() {
         videoUri,
         recordingTime: recordingTime.toString(),
         visibility: selectedPrivacy,
+        categoryId: selectedCategory || undefined,
       },
     });
   };
@@ -361,7 +378,7 @@ export default function RecordScreen() {
       logger.log('File path:', filePath); // For future signed URL implementation
 
       logger.log('Creating blip in database...');
-      // Save blip to database with visibility
+      // Save blip to database with visibility and category
       await createBlip({
         video_url: videoUrl,
         thumbnail_url: thumbnailUrl,
@@ -370,6 +387,7 @@ export default function RecordScreen() {
         duration: recordingTime,
         visibility: selectedPrivacy,
         is_scheduled: false,
+        category_id: selectedCategory || undefined, // Include selected category
       });
 
       // CLEANUP: Delete original recorded video file
@@ -517,6 +535,51 @@ export default function RecordScreen() {
           <View style={styles.modalOverlay}>
             <View style={styles.modalContent}>
               <Text style={styles.modalTitle}>When to Post?</Text>
+
+              {/* Category Selector */}
+              {categories.length > 0 && (
+                <View style={styles.categorySection}>
+                  <Text style={styles.categorySectionTitle}>Select Category:</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={styles.categoryScroll}
+                    contentContainerStyle={styles.categoryScrollContent}
+                  >
+                    {categories.map((category) => (
+                      <TouchableOpacity
+                        key={category.id}
+                        style={[
+                          styles.categoryOption,
+                          selectedCategory === category.id && {
+                            backgroundColor: category.color,
+                            borderColor: category.color,
+                          }
+                        ]}
+                        onPress={async () => {
+                          try {
+                            await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                          } catch (error) {
+                            // Haptics may not be available on all devices
+                          }
+                          setSelectedCategory(category.id);
+                        }}
+                      >
+                        {category.icon && <Text style={styles.categoryIcon}>{category.icon}</Text>}
+                        <Text
+                          style={[
+                            styles.categoryName,
+                            selectedCategory === category.id && styles.categoryNameSelected
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {category.name}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </View>
+              )}
 
               {/* Schedule Button */}
               <TouchableOpacity
@@ -877,5 +940,45 @@ const styles = StyleSheet.create({
   cancelButtonText: {
     fontSize: 16,
     color: '#999',
+  },
+  categorySection: {
+    marginBottom: 20,
+  },
+  categorySectionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#fff',
+    marginBottom: 12,
+  },
+  categoryScroll: {
+    maxHeight: 80,
+  },
+  categoryScrollContent: {
+    paddingHorizontal: 4,
+    gap: 8,
+  },
+  categoryOption: {
+    backgroundColor: '#2C2C2E',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    marginRight: 8,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 100,
+  },
+  categoryIcon: {
+    fontSize: 20,
+  },
+  categoryName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#fff',
+  },
+  categoryNameSelected: {
+    fontWeight: '700',
   },
 });

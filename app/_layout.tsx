@@ -1,6 +1,7 @@
 import { Stack } from 'expo-router';
 import { AuthProvider } from '../lib/contexts/AuthContext';
 import ErrorBoundary from '../components/ErrorBoundary';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 // Root navigation layout
 function RootLayoutNav() {
@@ -17,10 +18,12 @@ function RootLayoutNav() {
 
 export default function RootLayout() {
   return (
-    <ErrorBoundary>
-      <AuthProvider>
-        <RootLayoutNav />
-      </AuthProvider>
-    </ErrorBoundary>
+    <SafeAreaProvider>
+      <ErrorBoundary>
+        <AuthProvider>
+          <RootLayoutNav />
+        </AuthProvider>
+      </ErrorBoundary>
+    </SafeAreaProvider>
   );
 }
