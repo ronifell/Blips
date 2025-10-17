@@ -33,11 +33,13 @@ export async function getUnreadCounts(userId: string): Promise<{
       .select('id')
       .eq('user_id', userId);
 
-    // Get conversation participants (needed for message count)
+    // Get accepted conversations only (needed for message count)
+    // Don't count message requests - only accepted conversations
     const conversationsPromise = supabase
-      .from('conversation_participants')
-      .select('conversation_id')
-      .eq('user_id', userId);
+      .from('conversations')
+      .select('id')
+      .or(`participant1_id.eq.${userId},participant2_id.eq.${userId}`)
+      .eq('is_accepted', true);
 
     // Execute all initial queries in parallel
     const [
@@ -55,7 +57,7 @@ export async function getUnreadCounts(userId: string): Promise<{
 
     const lastViewedAt = viewData?.last_viewed_at || '1970-01-01T00:00:00Z';
     const blipIds = userBlips?.map(b => b.id) || [];
-    const conversationIds = participantData?.map(p => p.conversation_id) || [];
+    const conversationIds = participantData?.map(c => c.id) || [];
 
     // Build second batch of parallel queries
     const queries: Promise<any>[] = [];
