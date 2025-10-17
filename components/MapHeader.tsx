@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 interface MapHeaderProps {
   notificationCount?: number;
+  messageCount?: number;
   onChatPress: () => void;
   onNotificationPress: () => void;
   onMenuPress?: () => void;
@@ -12,6 +13,7 @@ interface MapHeaderProps {
 
 export default function MapHeader({
   notificationCount = 0,
+  messageCount = 0,
   onChatPress,
   onNotificationPress,
   onMenuPress,
@@ -20,13 +22,20 @@ export default function MapHeader({
 
   return (
     <View style={[styles.container, { top: insets.top + (Platform.OS === 'android' ? 10 : 5) }]}>
-      {/* Chat Icon */}
+      {/* Chat Icon with Badge */}
       <TouchableOpacity
         style={styles.iconButton}
         onPress={onChatPress}
         activeOpacity={0.7}
       >
         <Ionicons name="chatbubble-outline" size={24} color="#000" />
+        {messageCount > 0 && (
+          <View style={styles.badge}>
+            <Text style={styles.badgeText}>
+              {messageCount > 9 ? '9+' : messageCount}
+            </Text>
+          </View>
+        )}
       </TouchableOpacity>
 
       {/* Notification Icon with Badge */}

@@ -1647,6 +1647,7 @@ export default function MapScreen() {
       {/* MapHeader with Chat and Notification icons */}
       <MapHeader
         notificationCount={unreadCount}
+        messageCount={unreadMessagesCount}
         onChatPress={() => router.push('/tabs/messages')}
         onNotificationPress={() => {
           router.push('/tabs/notifications');
@@ -1784,8 +1785,6 @@ export default function MapScreen() {
         onCameraPress={() => router.push('/blip/record')}
         userAvatarUrl={userAvatar}
         username={username}
-        notificationCount={unreadCount}
-        messageCount={unreadMessagesCount}
       />
 
       {/* Loading Overlay - Disabled to prevent blocking UI while driving */}
