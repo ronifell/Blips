@@ -11,6 +11,7 @@ import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Picker } from '@react-native-picker/picker';
+import { Ionicons } from '@expo/vector-icons';
 import { logger } from '@/lib/utils/logger';
 import { generateSignedUrl, extractFilePath } from '../../lib/services/storage';
 import CommentsBottomSheet from '../../components/CommentsBottomSheet';
@@ -40,6 +41,7 @@ export default function BlipViewer() {
   const [isLiked, setIsLiked] = useState(false);
   const [viewCount, setViewCount] = useState(0);
   const [userAvatar, setUserAvatar] = useState<string | null>(null);
+  const [isVerified, setIsVerified] = useState(false);
   const [canView, setCanView] = useState(true);
   const [distanceInFeet, setDistanceInFeet] = useState<number>(0);
   const [hasViewedBlip, setHasViewedBlip] = useState(false);
@@ -264,12 +266,15 @@ export default function BlipViewer() {
   const loadUserAvatar = async () => {
     const { data } = await supabase
       .from('users')
-      .select('avatar_url')
+      .select('avatar_url, is_verified')
       .eq('id', userId)
       .single();
 
-    if (data?.avatar_url) {
-      setUserAvatar(data.avatar_url);
+    if (data) {
+      if (data.avatar_url) {
+        setUserAvatar(data.avatar_url);
+      }
+      setIsVerified(data.is_verified || false);
     }
   };
 
@@ -839,7 +844,12 @@ export default function BlipViewer() {
               )}
             </View>
             <View style={styles.userInfoText}>
-              <Text style={styles.username}>@{username}</Text>
+              <View style={styles.usernameRow}>
+                <Text style={styles.username}>@{username}</Text>
+                {isVerified && (
+                  <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" style={styles.verifiedIcon} />
+                )}
+              </View>
               {createdAt && (
                 <Text style={styles.timestamp}>{formatBlipTime(createdAt)}</Text>
               )}
@@ -1227,10 +1237,20 @@ const styles = StyleSheet.create({
   userInfoText: {
     gap: 2,
   },
+  usernameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   username: {
     color: '#fff',
     fontSize: 16,
     fontWeight: 'bold',
+    textShadowColor: 'rgba(0, 0, 0, 0.75)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
+  },
+  verifiedIcon: {
     textShadowColor: 'rgba(0, 0, 0, 0.75)',
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 3,
