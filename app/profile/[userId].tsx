@@ -1101,10 +1101,20 @@ export default function ProfileScreen() {
       // If selecting saved blips category, load the saved blips
       if (category.id === 'SAVED_BLIPS') {
         const saved = await getSavedBlips();
-        // Transform to UserBlip format
+
+        // Fetch usernames for all saved blips
+        const userIds = [...new Set(saved.map(b => b.user_id))];
+        const { data: usersData } = await supabase
+          .from('users')
+          .select('id, username')
+          .in('id', userIds);
+
+        const usernameMap = new Map(usersData?.map(u => [u.id, u.username]) || []);
+
+        // Transform to UserBlip format with actual usernames
         const savedUserBlips = saved.map(blip => ({
           ...blip,
-          username: blip.user_id, // Will need to be enriched with actual username
+          username: usernameMap.get(blip.user_id) || 'Unknown',
           location_name: 'Loading...',
           likes_count: 0,
           comment_count: 0,
@@ -1247,9 +1257,11 @@ export default function ProfileScreen() {
   const renderBlipItem = ({ item, index }: { item: UserBlip; index: number }) => {
     // For 2-column layout, add margin on alternating items
     const isLeftColumn = index % 2 === 0;
+    // Check if this specific blip belongs to the current user (not just if viewing own profile)
+    const isActuallyOwnBlip = currentUser?.id === item.user_id;
     return (
       <View style={[styles.blipCardWrapper, isLeftColumn && { marginRight: 8 }]}>
-        <BlipCard blip={item} isOwnProfile={isOwnProfile} />
+        <BlipCard blip={item} isOwnProfile={isActuallyOwnBlip} />
       </View>
     );
   };

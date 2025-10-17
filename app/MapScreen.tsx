@@ -1753,6 +1753,8 @@ export default function MapScreen() {
             onPress={() => {
               setShowSavedBlips(false);
               setSavedBlipIds(new Set());
+              setFilterUserId(null);
+              setFilterUsername('');
               setActiveFilter('Public');
               setSelectedFilter('public');
             }}

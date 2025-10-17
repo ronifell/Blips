@@ -344,8 +344,8 @@ export default function CommentsBottomSheet({
 
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{ justifyContent: 'flex-end' }}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+          style={{ flex: 1, justifyContent: 'flex-end' }}
+          keyboardVerticalOffset={0}
         >
           <Animated.View
             style={[
@@ -571,16 +571,17 @@ const styles = StyleSheet.create({
     color: '#fff',
   },
   commentsListContainer: {
-    minHeight: 400,
+    flexGrow: 1,
+    flexShrink: 1,
   },
   loadingContainer: {
-    minHeight: 400,
+    minHeight: 200,
     justifyContent: 'center',
     alignItems: 'center',
     paddingVertical: 40,
   },
   emptyContainer: {
-    minHeight: 400,
+    minHeight: 200,
     justifyContent: 'center',
     alignItems: 'center',
     paddingVertical: 60,
