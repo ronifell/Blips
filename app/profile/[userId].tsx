@@ -1513,8 +1513,8 @@ export default function ProfileScreen() {
           )}
         </View>
 
-      {/* Categories Section */}
-      {(categories.length > 0 || (isOwnProfile && savedBlipsCount > 0)) && (
+      {/* Categories Section - only show if profile is not private or viewer is friends */}
+      {canViewStats && (categories.length > 0 || (isOwnProfile && savedBlipsCount > 0)) && (
         <View style={[styles.categoriesSection, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
           <View style={styles.categoriesHeader}>
             <Text style={[styles.categoriesTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
@@ -1654,7 +1654,21 @@ export default function ProfileScreen() {
         </View>
       )}
 
-      {/* Sorting and Map Controls */}
+      {/* Private Profile Message - show when profile is private and viewer can't see content */}
+      {!canViewStats && (
+        <View style={[styles.privateProfileContainer, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+          <Text style={styles.privateProfileIcon}>🔒</Text>
+          <Text style={[styles.privateProfileTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+            This Profile is Private
+          </Text>
+          <Text style={[styles.privateProfileText, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+            Add {profile.display_name || profile.username} as a friend to see their blips and categories.
+          </Text>
+        </View>
+      )}
+
+      {/* Sorting and Map Controls - only show if can view stats */}
+      {canViewStats && (
       <View style={[styles.controlsContainer, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
         <View style={styles.sortingContainer}>
           <Text style={[styles.allLabel, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>All</Text>
@@ -1721,6 +1735,7 @@ export default function ProfileScreen() {
           </TouchableOpacity>
         )}
       </View>
+      )}
     </>
     );
   };
@@ -2631,6 +2646,28 @@ const styles = StyleSheet.create({
     fontSize: 16,
     textAlign: 'center',
     lineHeight: 24,
+  },
+  privateProfileContainer: {
+    padding: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 40,
+    marginHorizontal: 16,
+    borderRadius: 12,
+    gap: 12,
+  },
+  privateProfileIcon: {
+    fontSize: 64,
+  },
+  privateProfileTitle: {
+    fontSize: 20,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  privateProfileText: {
+    fontSize: 14,
+    textAlign: 'center',
+    lineHeight: 20,
   },
   retryButton: {
     backgroundColor: '#FF6B9D',
