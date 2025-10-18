@@ -27,15 +27,19 @@ export function useNotificationHandler() {
     });
 
     // Check if app was opened from a notification
-    Notifications.getLastNotificationResponseAsync().then(response => {
-      if (response) {
-        const data = response.notification.request.content.data;
-        logger.log('📬 App opened from notification:', data);
-        handleNotificationTap(data);
-      }
-    });
+    // Use setTimeout to ensure navigation happens after mount
+    const checkNotificationTimeout = setTimeout(() => {
+      Notifications.getLastNotificationResponseAsync().then(response => {
+        if (response) {
+          const data = response.notification.request.content.data;
+          logger.log('📬 App opened from notification:', data);
+          handleNotificationTap(data);
+        }
+      });
+    }, 100);
 
     return () => {
+      clearTimeout(checkNotificationTimeout);
       if (notificationListener.current) {
         Notifications.removeNotificationSubscription(notificationListener.current);
       }
