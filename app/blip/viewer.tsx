@@ -3,7 +3,7 @@ import { View, StyleSheet, TouchableOpacity, Text, Image, Alert, ActionSheetIOS,
 import { Video, ResizeMode } from 'expo-av';
 import { BlurView } from 'expo-blur';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
-import { incrementBlipViews, toggleLike, getBlipLikes, deleteBlip, updateBlip, toggleSaveBlip, isBlipSaved } from '../../lib/services/blips';
+import { incrementBlipViews, toggleLike, getBlipLikes, deleteBlip, updateBlip, toggleSaveBlip, isBlipSaved, getBlipViews } from '../../lib/services/blips';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import * as Location from 'expo-location';
@@ -176,6 +176,7 @@ export default function BlipViewer() {
           incrementBlipViews(blipId);
           await loadLikeData();
           await loadCommentCount();
+          await loadViewCount();
           await loadSaveStatus();
           setHasViewedBlip(true);
         }
@@ -286,6 +287,11 @@ export default function BlipViewer() {
   const loadCommentCount = async () => {
     const count = await getBlipCommentCount(blipId);
     setCommentCount(count);
+  };
+
+  const loadViewCount = async () => {
+    const count = await getBlipViews(blipId);
+    setViewCount(count);
   };
 
   const loadUserAvatar = async () => {
@@ -908,7 +914,7 @@ export default function BlipViewer() {
             <View style={styles.actionIconContainer}>
               <Text style={styles.actionIcon}>👀</Text>
             </View>
-            <Text style={styles.actionCount}>{params.viewCount || 0}</Text>
+            <Text style={styles.actionCount}>{viewCount}</Text>
           </View>
 
           {/* Download button - only for own blips */}

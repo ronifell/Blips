@@ -607,6 +607,29 @@ export async function getBlipLikes(blipId: string): Promise<{ count: number; isL
 }
 
 /**
+ * Get view count for a blip
+ */
+export async function getBlipViews(blipId: string): Promise<number> {
+  try {
+    const { data, error } = await supabase
+      .from('blips')
+      .select('views_count')
+      .eq('id', blipId)
+      .single();
+
+    if (error) {
+      logger.error('Error fetching view count:', error);
+      return 0;
+    }
+
+    return data?.views_count || 0;
+  } catch (error) {
+    logger.error('Error in getBlipViews:', error);
+    return 0;
+  }
+}
+
+/**
  * Get user's scheduled blips
  */
 export async function getScheduledBlips(): Promise<Blip[]> {
