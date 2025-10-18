@@ -3,12 +3,13 @@ import { AuthProvider } from '../lib/contexts/AuthContext';
 import { DarkModeProvider } from '../lib/contexts/DarkModeContext';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { useNotificationHandler } from '../lib/hooks/useNotificationHandler';
+// import { useNotificationHandler } from '../lib/hooks/useNotificationHandler';
 
 // Root navigation layout
 function RootLayoutNav() {
   // Handle push notification taps
-  useNotificationHandler();
+  // DISABLED: Causes React state update error in development
+  // useNotificationHandler();
 
   return (
     <Stack
