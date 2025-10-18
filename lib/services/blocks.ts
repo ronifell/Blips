@@ -225,14 +225,21 @@ export async function getUsersWhoBlockedMe(): Promise<Set<string>> {
 
 /**
  * Get combined set of all user IDs to filter out
- * ONE-WAY BLOCKING: Only returns users who blocked ME
- * (I can still see content from users I blocked, but they can't see mine)
+ * BIDIRECTIONAL BLOCKING: Returns BOTH users I blocked AND users who blocked me
+ * (Neither party can see each other's content, search for each other, or send friend requests)
  */
 export async function getAllBlockedUserIds(): Promise<Set<string>> {
   try {
-    // Only get users who blocked me, not users I blocked
+    // Get users who blocked me
     const blockedMe = await getUsersWhoBlockedMe();
-    return blockedMe;
+
+    // Get users I blocked
+    const iBlocked = await getBlockedUserIds();
+
+    // Combine both sets for bidirectional blocking
+    const allBlocked = new Set([...blockedMe, ...iBlocked]);
+
+    return allBlocked;
   } catch (error) {
     logger.error('Error in getAllBlockedUserIds:', error);
     return new Set();
