@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Stack } from 'expo-router';
 import { AuthProvider } from '../lib/contexts/AuthContext';
 import { DarkModeProvider } from '../lib/contexts/DarkModeContext';
@@ -7,20 +6,20 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useNotificationHandler } from '../lib/hooks/useNotificationHandler';
 import { isDaytime } from '../lib/mapStyles';
 
+// Calculate background once at module load time
+const INITIAL_BACKGROUND_COLOR = isDaytime() ? '#FFFFFF' : '#1A1A1A';
+
 // Root navigation layout
 function RootLayoutNav() {
   // Handle push notification taps
   useNotificationHandler();
-
-  // Initialize background color once (lazy initialization to avoid render-time issues)
-  const [backgroundColor] = useState(() => isDaytime() ? '#FFFFFF' : '#1A1A1A');
 
   return (
     <Stack
       screenOptions={{
         headerShown: false,
         contentStyle: {
-          backgroundColor,
+          backgroundColor: INITIAL_BACKGROUND_COLOR,
         },
         animation: 'default',
       }}
