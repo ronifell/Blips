@@ -156,14 +156,8 @@ export default function LoginScreen() {
       }
 
       if (data.user) {
-        // Create user profile with email
-        const profileCreated = await createUserProfile(data.user.id, username.trim(), email.trim());
-
-        if (!profileCreated) {
-          Alert.alert('Error', 'Failed to create user profile. Please try again.');
-          setIsLoading(false);
-          return;
-        }
+        // Profile is automatically created by database trigger
+        // No need to manually create it here
 
         // Check if email confirmation is required
         if (data.session) {
