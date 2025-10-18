@@ -1,0 +1,425 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  Switch,
+  Alert,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { supabase } from '../../lib/supabase';
+import { useAuth } from '../../lib/contexts/AuthContext';
+import { useDarkMode } from '../../lib/contexts/DarkModeContext';
+import { Ionicons } from '@expo/vector-icons';
+import { logger } from '@/lib/utils/logger';
+
+interface UserSettings {
+  is_private: boolean;
+  email: string;
+  username: string;
+}
+
+export default function SettingsScreen() {
+  const router = useRouter();
+  const { user } = useAuth();
+  const { isDarkMode } = useDarkMode();
+
+  const [settings, setSettings] = useState<UserSettings | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    loadUserSettings();
+  }, []);
+
+  const loadUserSettings = async () => {
+    if (!user) return;
+
+    try {
+      const { data, error } = await supabase
+        .from('users')
+        .select('is_private, email, username')
+        .eq('id', user.id)
+        .single();
+
+      if (error) throw error;
+
+      setSettings(data);
+    } catch (error) {
+      logger.error('Error loading settings:', error);
+      Alert.alert('Error', 'Failed to load settings');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const togglePrivateProfile = async (value: boolean) => {
+    if (!user) return;
+
+    try {
+      const { error } = await supabase
+        .from('users')
+        .update({ is_private: value })
+        .eq('id', user.id);
+
+      if (error) throw error;
+
+      setSettings(prev => prev ? { ...prev, is_private: value } : null);
+
+      Alert.alert(
+        'Profile Updated',
+        value
+          ? 'Your profile is now private. Only your friends can see your blips and profile.'
+          : 'Your profile is now public. Anyone can see your profile and blips.'
+      );
+    } catch (error) {
+      logger.error('Error updating privacy:', error);
+      Alert.alert('Error', 'Failed to update privacy settings');
+    }
+  };
+
+  const handleLogout = async () => {
+    Alert.alert(
+      'Log Out',
+      'Are you sure you want to log out?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Log Out',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await supabase.auth.signOut();
+              router.replace('/auth/login');
+            } catch (error) {
+              logger.error('Error logging out:', error);
+              Alert.alert('Error', 'Failed to log out');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Delete Account',
+      'Are you absolutely sure? This action cannot be undone. All your blips, messages, and data will be permanently deleted.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            // TODO: Implement account deletion
+            Alert.alert('Coming Soon', 'Account deletion will be available in a future update.');
+          },
+        },
+      ]
+    );
+  };
+
+  if (isLoading) {
+    return (
+      <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
+        <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+          <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
+            <Ionicons name="arrow-back" size={24} color={isDarkMode ? '#FFFFFF' : '#333'} />
+          </TouchableOpacity>
+          <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Settings</Text>
+          <View style={styles.placeholder} />
+        </View>
+        <View style={styles.loadingContainer}>
+          <Text style={[styles.loadingText, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>Loading...</Text>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
+      {/* Header */}
+      <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
+          <Ionicons name="arrow-back" size={24} color={isDarkMode ? '#FFFFFF' : '#333'} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Settings</Text>
+        <View style={styles.placeholder} />
+      </View>
+
+      <ScrollView style={styles.scrollView} showsVerticalScrollIndicator={false}>
+        {/* Account Section */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>ACCOUNT</Text>
+
+          <View style={[styles.settingsGroup, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+            <TouchableOpacity
+              style={styles.settingItem}
+              onPress={() => router.push('/settings/change-email')}
+            >
+              <View style={styles.settingLeft}>
+                <Ionicons name="mail-outline" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Email</Text>
+                  <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                    {settings?.email}
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={isDarkMode ? '#A0A0A0' : '#999'} />
+            </TouchableOpacity>
+
+            <View style={[styles.separator, { backgroundColor: isDarkMode ? '#3A3A3A' : '#E0E0E0' }]} />
+
+            <TouchableOpacity
+              style={styles.settingItem}
+              onPress={() => router.push('/settings/change-password')}
+            >
+              <View style={styles.settingLeft}>
+                <Ionicons name="lock-closed-outline" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Password</Text>
+                  <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                    Change your password
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={isDarkMode ? '#A0A0A0' : '#999'} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Privacy Section */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>PRIVACY</Text>
+
+          <View style={[styles.settingsGroup, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+            <View style={styles.settingItem}>
+              <View style={styles.settingLeft}>
+                <Ionicons name="lock-closed" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Private Profile</Text>
+                  <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                    Only friends can see your blips
+                  </Text>
+                </View>
+              </View>
+              <Switch
+                value={settings?.is_private || false}
+                onValueChange={togglePrivateProfile}
+                trackColor={{ false: '#767577', true: '#FF6B9D' }}
+                thumbColor="#fff"
+              />
+            </View>
+          </View>
+        </View>
+
+        {/* Notifications Section */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>NOTIFICATIONS</Text>
+
+          <View style={[styles.settingsGroup, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+            <TouchableOpacity
+              style={styles.settingItem}
+              onPress={() => Alert.alert('Coming Soon', 'Notification preferences will be available in a future update.')}
+            >
+              <View style={styles.settingLeft}>
+                <Ionicons name="notifications-outline" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Push Notifications</Text>
+                  <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                    Manage notification preferences
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={isDarkMode ? '#A0A0A0' : '#999'} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Appearance Section */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>APPEARANCE</Text>
+
+          <View style={[styles.settingsGroup, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+            <TouchableOpacity
+              style={styles.settingItem}
+              onPress={() => router.push('/settings/appearance')}
+            >
+              <View style={styles.settingLeft}>
+                <Ionicons name="color-palette-outline" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Theme & Map Style</Text>
+                  <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                    Customize app appearance
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={isDarkMode ? '#A0A0A0' : '#999'} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* About Section */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>ABOUT</Text>
+
+          <View style={[styles.settingsGroup, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+            <TouchableOpacity
+              style={styles.settingItem}
+              onPress={() => Alert.alert('Blips', 'Version 1.0.0')}
+            >
+              <View style={styles.settingLeft}>
+                <Ionicons name="information-circle-outline" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>App Version</Text>
+                  <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                    1.0.0
+                  </Text>
+                </View>
+              </View>
+            </TouchableOpacity>
+
+            <View style={[styles.separator, { backgroundColor: isDarkMode ? '#3A3A3A' : '#E0E0E0' }]} />
+
+            <TouchableOpacity
+              style={styles.settingItem}
+              onPress={() => Alert.alert('Coming Soon', 'Terms & Privacy will be available in a future update.')}
+            >
+              <View style={styles.settingLeft}>
+                <Ionicons name="document-text-outline" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Terms & Privacy</Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={isDarkMode ? '#A0A0A0' : '#999'} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Danger Zone */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>ACCOUNT ACTIONS</Text>
+
+          <View style={[styles.settingsGroup, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+            <TouchableOpacity
+              style={styles.settingItem}
+              onPress={handleLogout}
+            >
+              <View style={styles.settingLeft}>
+                <Ionicons name="log-out-outline" size={22} color="#FF6B9D" />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: '#FF6B9D' }]}>Log Out</Text>
+                </View>
+              </View>
+            </TouchableOpacity>
+
+            <View style={[styles.separator, { backgroundColor: isDarkMode ? '#3A3A3A' : '#E0E0E0' }]} />
+
+            <TouchableOpacity
+              style={styles.settingItem}
+              onPress={handleDeleteAccount}
+            >
+              <View style={styles.settingLeft}>
+                <Ionicons name="trash-outline" size={22} color="#FF3B30" />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: '#FF3B30' }]}>Delete Account</Text>
+                  <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                    Permanently delete your account
+                  </Text>
+                </View>
+              </View>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <View style={{ height: 40 }} />
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 60,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(0,0,0,0.1)',
+  },
+  backButton: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: {
+    flex: 1,
+    fontSize: 20,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginRight: 40, // Balance the back button
+  },
+  placeholder: {
+    width: 40,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  section: {
+    marginTop: 24,
+    paddingHorizontal: 16,
+  },
+  sectionTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 8,
+    marginLeft: 4,
+  },
+  settingsGroup: {
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  settingItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  settingLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+  },
+  settingTextContainer: {
+    marginLeft: 12,
+    flex: 1,
+  },
+  settingTitle: {
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  settingSubtitle: {
+    fontSize: 14,
+    marginTop: 2,
+  },
+  separator: {
+    height: 1,
+    marginLeft: 50,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingText: {
+    fontSize: 16,
+  },
+});

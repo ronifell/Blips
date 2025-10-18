@@ -260,6 +260,7 @@ interface UserProfile {
   bio: string | null;
   location?: string;
   is_verified?: boolean;
+  is_private?: boolean;
 }
 
 interface UserBlip {
@@ -1624,9 +1625,15 @@ export default function ProfileScreen() {
             </View>
           )}
         </View>
-        <TouchableOpacity style={styles.menuButton} onPress={handleMenuPress}>
-          <Text style={[styles.menuIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>⋮</Text>
-        </TouchableOpacity>
+        {isOwnProfile ? (
+          <TouchableOpacity style={styles.menuButton} onPress={() => router.push('/settings')}>
+            <Text style={[styles.menuIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>⚙</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity style={styles.menuButton} onPress={handleMenuPress}>
+            <Text style={[styles.menuIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>⋮</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* FlatList with virtualization for memory efficiency */}
