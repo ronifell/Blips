@@ -63,6 +63,10 @@ export async function isBlockedBy(blockerUserId: string): Promise<boolean> {
 
 /**
  * Block a user
+ * This will:
+ * - Create block relationship
+ * - Remove follows in both directions
+ * - Remove/reject any friend requests
  */
 export async function blockUser(blockedUserId: string): Promise<boolean> {
   try {
@@ -78,7 +82,8 @@ export async function blockUser(blockedUserId: string): Promise<boolean> {
       return true; // Already blocked
     }
 
-    const { error } = await supabase
+    // 1. Create the block
+    const { error: blockError } = await supabase
       .from('blocks')
       .insert([
         {
@@ -87,12 +92,34 @@ export async function blockUser(blockedUserId: string): Promise<boolean> {
         },
       ]);
 
-    if (error) {
-      logger.error('Error blocking user:', error);
-      throw error;
+    if (blockError) {
+      logger.error('Error blocking user:', blockError);
+      throw blockError;
     }
 
-    logger.log('User blocked successfully');
+    // 2. Remove follows in both directions
+    const { error: followError } = await supabase
+      .from('follows')
+      .delete()
+      .or(`and(follower_id.eq.${user.id},following_id.eq.${blockedUserId}),and(follower_id.eq.${blockedUserId},following_id.eq.${user.id})`);
+
+    if (followError) {
+      logger.error('Error removing follows:', followError);
+      // Don't throw, continue with blocking
+    }
+
+    // 3. Remove/reject friend requests in both directions
+    const { error: friendError } = await supabase
+      .from('friend_requests')
+      .delete()
+      .or(`and(sender_id.eq.${user.id},receiver_id.eq.${blockedUserId}),and(sender_id.eq.${blockedUserId},receiver_id.eq.${user.id})`);
+
+    if (friendError) {
+      logger.error('Error removing friend requests:', friendError);
+      // Don't throw, continue with blocking
+    }
+
+    logger.log('User blocked successfully (with follows and friends removed)');
     return true;
   } catch (error) {
     logger.error('Error in blockUser:', error);
@@ -198,18 +225,14 @@ export async function getUsersWhoBlockedMe(): Promise<Set<string>> {
 
 /**
  * Get combined set of all user IDs to filter out
- * (users I blocked + users who blocked me)
+ * ONE-WAY BLOCKING: Only returns users who blocked ME
+ * (I can still see content from users I blocked, but they can't see mine)
  */
 export async function getAllBlockedUserIds(): Promise<Set<string>> {
   try {
-    const [iBlocked, blockedMe] = await Promise.all([
-      getBlockedUserIds(),
-      getUsersWhoBlockedMe(),
-    ]);
-
-    // Combine both sets
-    const allBlocked = new Set([...iBlocked, ...blockedMe]);
-    return allBlocked;
+    // Only get users who blocked me, not users I blocked
+    const blockedMe = await getUsersWhoBlockedMe();
+    return blockedMe;
   } catch (error) {
     logger.error('Error in getAllBlockedUserIds:', error);
     return new Set();

@@ -360,15 +360,13 @@ export default function ProfileScreen() {
       // Get current user
       const { data: { user: currentUser } } = await supabase.auth.getUser();
 
-      // Check if there's a block relationship (both ways) BEFORE loading any profile data
+      // ONE-WAY BLOCKING: Only block if the profile owner has blocked ME
+      // (If I blocked them, I should still be able to see their profile)
       if (currentUser && currentUser.id !== userId) {
-        const [blockedByMe, blockedByThem] = await Promise.all([
-          isUserBlocked(userId),
-          isBlockedBy(userId)
-        ]);
+        const blockedByThem = await isBlockedBy(userId);
 
-        if (blockedByMe || blockedByThem) {
-          logger.log('🚫 Profile blocked - cannot view');
+        if (blockedByThem) {
+          logger.log('🚫 Profile blocked by owner - cannot view');
           setIsProfileBlocked(true);
           setIsLoading(false);
           return;
@@ -856,12 +854,14 @@ export default function ProfileScreen() {
         // Unblock user
         await unblockUser(userId);
         setIsBlocked(false);
+        // Reload profile to update relationship status
+        await loadProfileData();
         Alert.alert('Success', `You have unblocked @${profile?.username}`);
       } else {
         // Block user
         Alert.alert(
           'Block User',
-          `Are you sure you want to block @${profile?.username}? They won't be able to see your profile or content.`,
+          `Are you sure you want to block @${profile?.username}? They won't be able to see your profile or content. You will be unfollowed from each other.`,
           [
             { text: 'Cancel', style: 'cancel' },
             {
@@ -870,9 +870,9 @@ export default function ProfileScreen() {
               onPress: async () => {
                 await blockUser(userId);
                 setIsBlocked(true);
-                Alert.alert('Blocked', `You have blocked @${profile?.username}. You can unblock them anytime from their profile.`);
-                // Optionally navigate back
-                // router.back();
+                // Reload profile to update relationship status (will show unfollowed/unfriended)
+                await loadProfileData();
+                Alert.alert('Blocked', `You have blocked @${profile?.username}. They can no longer see your content. You can unblock them anytime from their profile.`);
               },
             },
           ]
