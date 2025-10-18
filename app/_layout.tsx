@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Stack } from 'expo-router';
 import { AuthProvider } from '../lib/contexts/AuthContext';
 import { DarkModeProvider } from '../lib/contexts/DarkModeContext';
@@ -11,15 +12,15 @@ function RootLayoutNav() {
   // Handle push notification taps
   useNotificationHandler();
 
-  // Check if it's daytime to set background (don't use context to avoid state update errors)
-  const isDay = isDaytime();
+  // Initialize background color once (lazy initialization to avoid render-time issues)
+  const [backgroundColor] = useState(() => isDaytime() ? '#FFFFFF' : '#1A1A1A');
 
   return (
     <Stack
       screenOptions={{
         headerShown: false,
         contentStyle: {
-          backgroundColor: isDay ? '#FFFFFF' : '#1A1A1A',
+          backgroundColor,
         },
         animation: 'default',
       }}
