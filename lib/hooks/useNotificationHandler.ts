@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
 import { logger } from '../utils/logger';
@@ -11,8 +11,17 @@ export function useNotificationHandler() {
   const router = useRouter();
   const notificationListener = useRef<Notifications.Subscription>();
   const responseListener = useRef<Notifications.Subscription>();
+  const [isMounted, setIsMounted] = useState(false);
+
+  // Set mounted flag after first render
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   useEffect(() => {
+    // Only proceed if component is mounted
+    if (!isMounted) return;
+
     // Handle notification taps when app is in foreground
     notificationListener.current = Notifications.addNotificationReceivedListener(notification => {
       logger.log('📬 Notification received (foreground):', notification);
@@ -27,19 +36,15 @@ export function useNotificationHandler() {
     });
 
     // Check if app was opened from a notification
-    // Use setTimeout to ensure navigation happens after mount
-    const checkNotificationTimeout = setTimeout(() => {
-      Notifications.getLastNotificationResponseAsync().then(response => {
-        if (response) {
-          const data = response.notification.request.content.data;
-          logger.log('📬 App opened from notification:', data);
-          handleNotificationTap(data);
-        }
-      });
-    }, 100);
+    Notifications.getLastNotificationResponseAsync().then(response => {
+      if (response) {
+        const data = response.notification.request.content.data;
+        logger.log('📬 App opened from notification:', data);
+        handleNotificationTap(data);
+      }
+    });
 
     return () => {
-      clearTimeout(checkNotificationTimeout);
       if (notificationListener.current) {
         Notifications.removeNotificationSubscription(notificationListener.current);
       }
@@ -47,7 +52,7 @@ export function useNotificationHandler() {
         Notifications.removeNotificationSubscription(responseListener.current);
       }
     };
-  }, []);
+  }, [isMounted]);
 
   const handleNotificationTap = async (data: any) => {
     try {
