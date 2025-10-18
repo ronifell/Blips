@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Stack } from 'expo-router';
 import { AuthProvider } from '../lib/contexts/AuthContext';
 import { DarkModeProvider, useDarkMode } from '../lib/contexts/DarkModeContext';
@@ -13,16 +14,19 @@ function RootLayoutNav() {
   // Get dark mode state to prevent white flash during transitions
   const { isDarkMode } = useDarkMode();
 
+  const screenOptions = useMemo(
+    () => ({
+      headerShown: false,
+      contentStyle: {
+        backgroundColor: isDarkMode ? '#1A1A1A' : '#FFFFFF',
+      },
+      animation: 'default' as const,
+    }),
+    [isDarkMode]
+  );
+
   return (
-    <Stack
-      screenOptions={{
-        headerShown: false,
-        contentStyle: {
-          backgroundColor: isDarkMode ? '#1A1A1A' : '#FFFFFF',
-        },
-        animation: 'default',
-      }}
-    >
+    <Stack screenOptions={screenOptions}>
       {/* Let expo-router auto-generate routes from file structure */}
     </Stack>
   );
