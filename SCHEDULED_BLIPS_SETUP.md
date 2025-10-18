@@ -25,38 +25,22 @@ The database setting `app.settings.service_role_key` is not configured, which ca
 
 ## Setup Instructions
 
-### Option 1: Run the Setup Script (Recommended)
+### Step-by-Step Setup (Recommended)
 
-1. Get your service role key from Supabase Dashboard:
-   - Go to Settings > API
+1. **Get your service role key** from Supabase Dashboard:
+   - Go to: https://app.supabase.com/project/obtsdsztblemlbvcrcdy/settings/api
    - Copy the **service_role (secret)** key
 
-2. Run the setup script:
-   ```bash
-   node setup-scheduled-blips.js YOUR_SERVICE_ROLE_KEY
-   ```
+2. **Update the migration file**:
+   - Open: `supabase/migrations/20251018000003_fix_cron_service_role.sql`
+   - Replace `YOUR_SERVICE_ROLE_KEY_HERE` with your actual service role key
 
-### Option 2: Manual Setup via Supabase Dashboard
+3. **Run the migration** in Supabase SQL Editor:
+   - Go to: https://app.supabase.com/project/obtsdsztblemlbvcrcdy/sql/new
+   - Copy the contents of the migration file
+   - Execute it
 
-1. Get your service role key from Supabase Dashboard (Settings > API > service_role)
-
-2. Go to Supabase Dashboard > SQL Editor
-
-3. Run this SQL command:
-   ```sql
-   ALTER DATABASE postgres SET app.settings.service_role_key = 'YOUR_SERVICE_ROLE_KEY';
-   ```
-
-4. Reload the database configuration:
-   ```sql
-   SELECT pg_reload_conf();
-   ```
-
-### Option 3: Run Migration via psql
-
-1. Edit the migration file: `supabase/migrations/20251018000002_configure_service_role_key.sql`
-2. Replace `YOUR_SERVICE_ROLE_KEY_HERE` with your actual service role key
-3. Run via psql or apply through Supabase Dashboard
+That's it! The cron job will now have the correct authentication to call the edge function.
 
 ## Requirements for Notifications to Send
 
@@ -73,26 +57,29 @@ For a friend to receive a notification when a scheduled blip activates:
 
 After configuration, you can verify everything is working:
 
-1. Check the database setting:
+1. **Check the cron job exists**:
    ```sql
-   SELECT current_setting('app.settings.service_role_key', true);
+   SELECT jobname, schedule, command FROM cron.job
+   WHERE jobname = 'process-scheduled-blips-notifications';
    ```
-   Should return your service role key (first few characters)
+   Should show the job with your service role key in the Authorization header
 
-2. Check the cron job:
+2. **Check cron job execution history**:
    ```sql
-   SELECT * FROM cron.job WHERE jobname = 'process-scheduled-blips-notifications';
-   ```
-
-3. Check cron job execution history:
-   ```sql
-   SELECT * FROM cron.job_run_details
+   SELECT status, return_message, start_time, end_time
+   FROM cron.job_run_details
    WHERE jobid = (SELECT jobid FROM cron.job WHERE jobname = 'process-scheduled-blips-notifications')
    ORDER BY runid DESC
    LIMIT 5;
    ```
+   Look for any error messages in `return_message`
 
-4. Test by scheduling a blip and checking if friends receive notifications when it activates
+3. **Test end-to-end**:
+   - Make sure you're friends with someone (not just following)
+   - Both users need to be within 5 miles and have recent location data
+   - Schedule a blip
+   - Wait for activation time
+   - Check if your friend receives a notification
 
 ## Testing Checklist
 
