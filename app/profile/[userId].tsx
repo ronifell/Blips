@@ -1272,17 +1272,31 @@ export default function ProfileScreen() {
   };
 
   // Header component for FlatList
-  const ListHeaderComponent = () => (
+  const ListHeaderComponent = () => {
+    // Determine if stats should be clickable
+    // Private profiles: only owner and friends can see follower/friend lists
+    const canViewStats = isOwnProfile || !profile.is_private || areFriends;
+
+    return (
     <>
       {/* Profile Info */}
       <View style={[styles.profileSection, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
           <View style={styles.statsRow}>
-            <TouchableOpacity style={styles.statItem}>
-              <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
-                {formatCount(followersCount)}
-              </Text>
-              <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Followers</Text>
-            </TouchableOpacity>
+            {canViewStats ? (
+              <TouchableOpacity style={styles.statItem}>
+                <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                  {formatCount(followersCount)}
+                </Text>
+                <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Followers</Text>
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.statItem}>
+                <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                  {formatCount(followersCount)}
+                </Text>
+                <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Followers</Text>
+              </View>
+            )}
 
             <View style={styles.avatarContainer}>
               <View style={styles.avatar}>
@@ -1312,18 +1326,27 @@ export default function ProfileScreen() {
               )}
             </View>
 
-            <TouchableOpacity
-              style={styles.statItem}
-              onPress={() => router.push({
-                pathname: '/friends-list',
-                params: { userId: userId }
-              })}
-            >
-              <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
-                {formatCount(friendsCount)}
-              </Text>
-              <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Friends</Text>
-            </TouchableOpacity>
+            {canViewStats ? (
+              <TouchableOpacity
+                style={styles.statItem}
+                onPress={() => router.push({
+                  pathname: '/friends-list',
+                  params: { userId: userId }
+                })}
+              >
+                <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                  {formatCount(friendsCount)}
+                </Text>
+                <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Friends</Text>
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.statItem}>
+                <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                  {formatCount(friendsCount)}
+                </Text>
+                <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Friends</Text>
+              </View>
+            )}
           </View>
 
           <Text style={[styles.displayName, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
@@ -1606,7 +1629,8 @@ export default function ProfileScreen() {
         )}
       </View>
     </>
-  );
+    );
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
