@@ -27,15 +27,19 @@ export function useNotificationHandler() {
     });
 
     // Check if app was opened from a notification
-    Notifications.getLastNotificationResponseAsync().then(response => {
-      if (response) {
-        const data = response.notification.request.content.data;
-        logger.log('📬 App opened from notification:', data);
-        handleNotificationTap(data);
-      }
-    });
+    // Delay to avoid "Can't perform React state update on unmounted component" error
+    const timeoutId = setTimeout(() => {
+      Notifications.getLastNotificationResponseAsync().then(response => {
+        if (response) {
+          const data = response.notification.request.content.data;
+          logger.log('📬 App opened from notification:', data);
+          handleNotificationTap(data);
+        }
+      });
+    }, 100);
 
     return () => {
+      clearTimeout(timeoutId);
       if (notificationListener.current) {
         Notifications.removeNotificationSubscription(notificationListener.current);
       }
