@@ -146,6 +146,11 @@ async function getAccessToken(): Promise<string> {
 /**
  * Get nearby blips within a radius (default 10000 meters / ~6 miles to show all nearby blips)
  * WORKAROUND: Uses direct HTTP fetch to PostgREST API instead of Supabase client RPC
+ *
+ * Private Profile Logic:
+ * - Private profiles: General category blips are always public on map
+ * - Private profiles: Non-General category blips are friends-only
+ * - Public profiles: All categories visible to everyone
  */
 export async function getNearbyBlips(
   latitude: number,
@@ -165,11 +170,10 @@ export async function getNearbyBlips(
     // Get current user
     const { data: { user } } = await supabase.auth.getUser();
 
-    // Fetch ALL blips (public AND friends-only) using direct HTTP fetch
-    // We'll filter friends-only blips on the client side
+    // Fetch ALL blips with user privacy info and category info using direct HTTP fetch
     // Only exclude blips scheduled for the future (not blips whose scheduled time has passed)
     const now = new Date().toISOString();
-    const url = `${supabaseUrl}/rest/v1/blips?select=*&or=(scheduled_at.is.null,scheduled_at.lte.${now})&limit=100`;
+    const url = `${supabaseUrl}/rest/v1/blips?select=*,user:users(is_private),category:categories(name)&or=(scheduled_at.is.null,scheduled_at.lte.${now})&limit=100`;
 
     const response = await fetch(url, {
       method: 'GET',
@@ -184,7 +188,7 @@ export async function getNearbyBlips(
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);
     }
 
-    let allBlips: Blip[] = await response.json();
+    let allBlips: any[] = await response.json();
     logger.log('✅ [getNearbyBlips] Query returned blips:', allBlips.length);
 
     // Get user's friend IDs if authenticated
@@ -215,19 +219,32 @@ export async function getNearbyBlips(
       }
     }
 
-    // Filter blips based on visibility
+    // Filter blips based on visibility and private profile logic
     allBlips = allBlips.filter(blip => {
       // Always show own blips
       if (user && blip.user_id === user.id) return true;
 
-      // Check visibility field (takes priority over is_public flag)
+      // Check visibility field first (takes priority over private profile logic)
       if (blip.visibility === 'friends_only') {
         // For friends-only blips, only show if viewer is a friend of the owner
         return user && friendIds.has(blip.user_id);
       }
 
+      // Private Profile Logic:
+      // If the blip owner has a private profile, filter based on category
+      const ownerIsPrivate = blip.user?.is_private === true;
+      const categoryName = blip.category?.name?.toLowerCase();
+      const isGeneralCategory = categoryName === 'general';
+
+      if (ownerIsPrivate && !isGeneralCategory) {
+        // Private profile + non-General category = friends-only
+        // Only show if viewer is friends with the owner
+        return user && friendIds.has(blip.user_id);
+      }
+
       // Show public blips (either visibility='public' or is_public=true)
-      if (blip.visibility === 'public' || blip.is_public) {
+      // Also show General category blips from private profiles (always public on map)
+      if (blip.visibility === 'public' || blip.is_public || (ownerIsPrivate && isGeneralCategory)) {
         return true;
       }
 
@@ -235,7 +252,7 @@ export async function getNearbyBlips(
       return false;
     });
 
-    logger.log('✅ [getNearbyBlips] After visibility filter:', allBlips.length, 'blips');
+    logger.log('✅ [getNearbyBlips] After visibility & privacy filter:', allBlips.length, 'blips');
 
     // Calculate distances and filter by radius
     const blipsWithDistance = allBlips.map(blip => {

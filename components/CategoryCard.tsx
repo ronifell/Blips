@@ -12,11 +12,14 @@ interface CategoryCardProps {
 }
 
 export default function CategoryCard({ category, onPress, onOpenInMap, onDelete }: CategoryCardProps) {
+  const isLocked = category.is_locked === true;
+
   return (
     <TouchableOpacity
-      style={styles.container}
-      onPress={onPress}
-      activeOpacity={0.8}
+      style={[styles.container, isLocked && styles.lockedContainer]}
+      onPress={isLocked ? undefined : onPress}
+      activeOpacity={isLocked ? 1 : 0.8}
+      disabled={isLocked}
     >
       <LinearGradient
         colors={[category.color, adjustColorBrightness(category.color, -20)]}
@@ -24,9 +27,19 @@ export default function CategoryCard({ category, onPress, onOpenInMap, onDelete 
         end={{ x: 1, y: 1 }}
         style={styles.gradient}
       >
-        <View style={styles.content}>
+        <View style={[styles.content, isLocked && styles.lockedContent]}>
+          {/* Lock icon overlay - center */}
+          {isLocked && (
+            <View style={styles.lockOverlay}>
+              <View style={styles.lockIconContainer}>
+                <Ionicons name="lock-closed" size={32} color="#fff" />
+              </View>
+              <Text style={styles.lockText}>Private</Text>
+            </View>
+          )}
+
           {/* Delete button - top right */}
-          {onDelete && (
+          {onDelete && !isLocked && (
             <TouchableOpacity
               style={styles.deleteButton}
               onPress={(e) => {
@@ -41,29 +54,33 @@ export default function CategoryCard({ category, onPress, onOpenInMap, onDelete 
 
           {/* Category Header */}
           <View style={styles.header}>
-            <Text style={styles.name} numberOfLines={2}>
+            <Text style={[styles.name, isLocked && styles.lockedText]} numberOfLines={2}>
               {category.name}
             </Text>
           </View>
 
           {/* Blip Count */}
           <View style={styles.countContainer}>
-            <Ionicons name="location" size={14} color="#fff" />
-            <Text style={styles.count}>{category.blip_count} blips</Text>
+            <Ionicons name="location" size={14} color={isLocked ? 'rgba(255,255,255,0.5)' : '#fff'} />
+            <Text style={[styles.count, isLocked && styles.lockedText]}>
+              {isLocked ? '—' : `${category.blip_count} blips`}
+            </Text>
           </View>
 
           {/* Open in Map Button */}
-          <TouchableOpacity
-            style={styles.mapButton}
-            onPress={(e) => {
-              e.stopPropagation();
-              onOpenInMap();
-            }}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="map-outline" size={12} color="#fff" />
-            <Text style={styles.mapButtonText}>Open in Map</Text>
-          </TouchableOpacity>
+          {!isLocked && (
+            <TouchableOpacity
+              style={styles.mapButton}
+              onPress={(e) => {
+                e.stopPropagation();
+                onOpenInMap();
+              }}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="map-outline" size={12} color="#fff" />
+              <Text style={styles.mapButtonText}>Open in Map</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </LinearGradient>
     </TouchableOpacity>
@@ -102,6 +119,9 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 4,
   },
+  lockedContainer: {
+    opacity: 0.7,
+  },
   gradient: {
     flex: 1,
     padding: 12,
@@ -109,6 +129,32 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     justifyContent: 'space-between',
+  },
+  lockedContent: {
+    position: 'relative',
+  },
+  lockOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.3)',
+    zIndex: 5,
+  },
+  lockIconContainer: {
+    marginBottom: 4,
+  },
+  lockText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#fff',
+    textAlign: 'center',
+  },
+  lockedText: {
+    opacity: 0.5,
   },
   deleteButton: {
     position: 'absolute',

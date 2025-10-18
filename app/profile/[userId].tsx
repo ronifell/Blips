@@ -31,7 +31,7 @@ import { getBlipLikes, getSavedBlipsCount, getSavedBlips } from '../../lib/servi
 import { getOrCreateConversation } from '../../lib/services/messages';
 import { getBlipCommentCount } from '../../lib/services/comments';
 import { logger } from '@/lib/utils/logger';
-import { getUserCategoriesWithCounts, createCategory, deleteCategory, assignBlipToCategory } from '../../services/categoryService';
+import { getUserCategoriesWithCounts, getUserCategoriesWithPrivacy, createCategory, deleteCategory, assignBlipToCategory } from '../../services/categoryService';
 import { CategoryWithBlipCount } from '../../types/category';
 import CategoryCard from '../../components/CategoryCard';
 import * as Haptics from 'expo-haptics';
@@ -478,9 +478,9 @@ export default function ProfileScreen() {
         })();
       }
 
-      // Load categories with blip counts
+      // Load categories with blip counts and privacy info
       try {
-        const userCategories = await getUserCategoriesWithCounts(userId);
+        const userCategories = await getUserCategoriesWithPrivacy(userId, currentUser?.id || null);
         setCategories(userCategories);
 
         // If viewing own profile, load saved blips count

@@ -12,6 +12,7 @@ export interface Category {
 
 export interface CategoryWithBlipCount extends Category {
   blip_count: number;
+  is_locked?: boolean; // True when category is locked due to privacy settings
 }
 
 export type CreateCategoryInput = Omit<Category, 'id' | 'created_at' | 'updated_at' | 'user_id'>;
