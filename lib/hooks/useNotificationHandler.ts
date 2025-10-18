@@ -27,19 +27,18 @@ export function useNotificationHandler() {
     });
 
     // Check if app was opened from a notification
-    // TEMPORARILY DISABLED: This was causing React state update errors
-    // const timeoutId = setTimeout(() => {
-    //   Notifications.getLastNotificationResponseAsync().then(response => {
-    //     if (response) {
-    //       const data = response.notification.request.content.data;
-    //       logger.log('📬 App opened from notification:', data);
-    //       handleNotificationTap(data);
-    //     }
-    //   });
-    // }, 100);
+    const timeoutId = setTimeout(() => {
+      Notifications.getLastNotificationResponseAsync().then(response => {
+        if (response) {
+          const data = response.notification.request.content.data;
+          logger.log('📬 App opened from notification:', data);
+          handleNotificationTap(data);
+        }
+      });
+    }, 100);
 
     return () => {
-      // clearTimeout(timeoutId);
+      clearTimeout(timeoutId);
       if (notificationListener.current) {
         Notifications.removeNotificationSubscription(notificationListener.current);
       }
