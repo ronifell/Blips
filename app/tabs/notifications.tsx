@@ -313,17 +313,8 @@ export default function NotificationsScreen() {
         });
       });
 
-      // Sort by verified status first, then by date
-      // Verified users appear at the top within the same time period
+      // Sort by date only (most recent first)
       allNotifications.sort((a, b) => {
-        // First sort by verification status (verified users first)
-        const aVerified = a.user?.is_verified || false;
-        const bVerified = b.user?.is_verified || false;
-
-        if (aVerified && !bVerified) return -1;
-        if (!aVerified && bVerified) return 1;
-
-        // If same verification status, sort by date
         return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
       });
 
