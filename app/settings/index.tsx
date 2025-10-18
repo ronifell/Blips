@@ -187,6 +187,24 @@ export default function SettingsScreen() {
               </View>
               <Ionicons name="chevron-forward" size={20} color={isDarkMode ? '#A0A0A0' : '#999'} />
             </TouchableOpacity>
+
+            <View style={[styles.separator, { backgroundColor: isDarkMode ? '#3A3A3A' : '#E0E0E0' }]} />
+
+            <TouchableOpacity
+              style={styles.settingItem}
+              onPress={() => router.push('/apply-verification')}
+            >
+              <View style={styles.settingLeft}>
+                <Ionicons name="checkmark-circle-outline" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Get Verified</Text>
+                  <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                    Apply for verification badge
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={isDarkMode ? '#A0A0A0' : '#999'} />
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -212,6 +230,24 @@ export default function SettingsScreen() {
                 thumbColor="#fff"
               />
             </View>
+
+            <View style={[styles.separator, { backgroundColor: isDarkMode ? '#3A3A3A' : '#E0E0E0' }]} />
+
+            <TouchableOpacity
+              style={styles.settingItem}
+              onPress={() => router.push('/settings/blocked-users')}
+            >
+              <View style={styles.settingLeft}>
+                <Ionicons name="hand-left-outline" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Blocked Users</Text>
+                  <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                    Manage blocked accounts
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={isDarkMode ? '#A0A0A0' : '#999'} />
+            </TouchableOpacity>
           </View>
         </View>
 

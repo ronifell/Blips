@@ -14,6 +14,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
 import { useDarkMode } from '../lib/contexts/DarkModeContext';
 import { logger } from '@/lib/utils/logger';
+import { getAllBlockedUserIds } from '../lib/services/blocks';
 
 interface UserResult {
   id: string;
@@ -46,21 +47,33 @@ export default function PeopleSearchScreen() {
   }, [searchQuery]);
 
   const loadSuggestedUsers = async () => {
-    // Load some random users or popular users as suggestions
-    const { data } = await supabase
-      .from('users')
-      .select('id, username, display_name, avatar_url, bio, is_verified')
-      .neq('id', user?.id || '')
-      .limit(10);
+    try {
+      // Get blocked user IDs (both ways)
+      const blockedUserIds = await getAllBlockedUserIds();
 
-    if (data) {
-      setSuggestedUsers(data);
+      // Load some random users or popular users as suggestions
+      const { data } = await supabase
+        .from('users')
+        .select('id, username, display_name, avatar_url, bio, is_verified')
+        .neq('id', user?.id || '')
+        .limit(10);
+
+      if (data) {
+        // Filter out blocked users
+        const filteredData = data.filter(u => !blockedUserIds.has(u.id));
+        setSuggestedUsers(filteredData);
+      }
+    } catch (error) {
+      logger.error('Error loading suggested users:', error);
     }
   };
 
   const searchUsers = async (query: string) => {
     setIsSearching(true);
     try {
+      // Get blocked user IDs (both ways)
+      const blockedUserIds = await getAllBlockedUserIds();
+
       const { data, error } = await supabase
         .from('users')
         .select('id, username, display_name, avatar_url, bio, is_verified')
@@ -73,7 +86,9 @@ export default function PeopleSearchScreen() {
         return;
       }
 
-      setSearchResults(data || []);
+      // Filter out blocked users (both ways)
+      const filteredData = (data || []).filter(u => !blockedUserIds.has(u.id));
+      setSearchResults(filteredData);
     } catch (error) {
       logger.error('Error in searchUsers:', error);
     } finally {

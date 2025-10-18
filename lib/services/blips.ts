@@ -4,6 +4,7 @@ import { sendBlipLikeNotification, notifyNearbyFriendsOfNewBlip } from './notifi
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { logger } from '../utils/logger';
+import { getAllBlockedUserIds } from './blocks';
 
 /**
  * Retry a function with exponential backoff
@@ -219,10 +220,27 @@ export async function getNearbyBlips(
       }
     }
 
+    // Get blocked user IDs (both ways: users I blocked + users who blocked me)
+    let blockedUserIds: Set<string> = new Set();
+    if (user) {
+      try {
+        blockedUserIds = await getAllBlockedUserIds();
+        logger.log('✅ [getNearbyBlips] Blocked users (both ways):', blockedUserIds.size);
+      } catch (error) {
+        logger.error('Error fetching blocked users:', error);
+      }
+    }
+
     // Filter blips based on visibility and private profile logic
     allBlips = allBlips.filter(blip => {
       // Always show own blips
       if (user && blip.user_id === user.id) return true;
+
+      // BLOCK FILTER: Hide blips from blocked users (both ways)
+      // If the blip owner is in the blocked list, hide the blip
+      if (blockedUserIds.has(blip.user_id)) {
+        return false;
+      }
 
       // Check visibility field first (takes priority over private profile logic)
       if (blip.visibility === 'friends_only') {
@@ -481,6 +499,15 @@ export async function getUserBlips(userId?: string): Promise<Blip[]> {
 
     if (!targetUserId) {
       return [];
+    }
+
+    // Check if target user is blocked (both ways)
+    if (user && targetUserId !== user.id) {
+      const blockedUserIds = await getAllBlockedUserIds();
+      if (blockedUserIds.has(targetUserId)) {
+        logger.log('Cannot fetch blips from blocked user:', targetUserId);
+        return [];
+      }
     }
 
     const { data, error } = await supabase
@@ -827,7 +854,11 @@ export async function getSavedBlips(): Promise<Blip[]> {
       return [];
     }
 
-    return data || [];
+    // Filter out blips from blocked users (both ways)
+    const blockedUserIds = await getAllBlockedUserIds();
+    const filteredBlips = (data || []).filter(blip => !blockedUserIds.has(blip.user_id));
+
+    return filteredBlips;
   } catch (error) {
     logger.error('Error in getSavedBlips:', error);
     return [];

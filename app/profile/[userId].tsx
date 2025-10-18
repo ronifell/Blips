@@ -35,6 +35,7 @@ import { getUserCategoriesWithCounts, getUserCategoriesWithPrivacy, createCatego
 import { CategoryWithBlipCount } from '../../types/category';
 import CategoryCard from '../../components/CategoryCard';
 import * as Haptics from 'expo-haptics';
+import { isUserBlocked, blockUser, unblockUser, isBlockedBy } from '../../lib/services/blocks';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 48) / 2;
@@ -298,6 +299,8 @@ export default function ProfileScreen() {
   const [isFollowing, setIsFollowing] = useState(false);
   const [friendRequestSent, setFriendRequestSent] = useState(false);
   const [areFriends, setAreFriends] = useState(false);
+  const [isBlocked, setIsBlocked] = useState(false);
+  const [isProfileBlocked, setIsProfileBlocked] = useState(false); // True if profile can't be viewed due to blocking
   const [sortBy, setSortBy] = useState<'nearest' | 'furthest' | 'most_liked' | 'newest'>('newest');
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -351,8 +354,27 @@ export default function ProfileScreen() {
     logger.log('🔐 Loading profile for userId:', userId);
     setIsLoading(true);
     setLoadError(null);
+    setIsProfileBlocked(false);
 
     try {
+      // Get current user
+      const { data: { user: currentUser } } = await supabase.auth.getUser();
+
+      // Check if there's a block relationship (both ways) BEFORE loading any profile data
+      if (currentUser && currentUser.id !== userId) {
+        const [blockedByMe, blockedByThem] = await Promise.all([
+          isUserBlocked(userId),
+          isBlockedBy(userId)
+        ]);
+
+        if (blockedByMe || blockedByThem) {
+          logger.log('🚫 Profile blocked - cannot view');
+          setIsProfileBlocked(true);
+          setIsLoading(false);
+          return;
+        }
+      }
+
       // Load user profile
       const { data: profileData, error: profileError } = await supabase
         .from('users')
@@ -543,6 +565,10 @@ export default function ProfileScreen() {
           .maybeSingle();
 
         setAreFriends(!!acceptedFriendData);
+
+        // Check if current user has blocked this profile
+        const blocked = await isUserBlocked(userId);
+        setIsBlocked(blocked);
       }
 
       // CRITICAL FIX: Always set isLoading to false when done
@@ -824,6 +850,40 @@ export default function ProfileScreen() {
     }
   };
 
+  const handleBlockUser = async () => {
+    try {
+      if (isBlocked) {
+        // Unblock user
+        await unblockUser(userId);
+        setIsBlocked(false);
+        Alert.alert('Success', `You have unblocked @${profile?.username}`);
+      } else {
+        // Block user
+        Alert.alert(
+          'Block User',
+          `Are you sure you want to block @${profile?.username}? They won't be able to see your profile or content.`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Block',
+              style: 'destructive',
+              onPress: async () => {
+                await blockUser(userId);
+                setIsBlocked(true);
+                Alert.alert('Blocked', `You have blocked @${profile?.username}. You can unblock them anytime from their profile.`);
+                // Optionally navigate back
+                // router.back();
+              },
+            },
+          ]
+        );
+      }
+    } catch (error) {
+      logger.error('Error blocking/unblocking user:', error);
+      Alert.alert('Error', 'Failed to update block status. Please try again.');
+    }
+  };
+
   const handleMenuPress = () => {
     const isOwnProfile = currentUser?.id === userId;
 
@@ -854,15 +914,18 @@ export default function ProfileScreen() {
           }
         );
       } else {
-        // Other user's profile - show Report
+        // Other user's profile - show Block and Report
+        const blockText = isBlocked ? 'Unblock this user' : 'Block this user';
         ActionSheetIOS.showActionSheetWithOptions(
           {
-            options: ['Cancel', 'Report this profile'],
-            destructiveButtonIndex: 1,
+            options: ['Cancel', blockText, 'Report this profile'],
+            destructiveButtonIndex: isBlocked ? -1 : 1, // Block is destructive only when blocking
             cancelButtonIndex: 0,
           },
           (buttonIndex) => {
             if (buttonIndex === 1) {
+              handleBlockUser();
+            } else if (buttonIndex === 2) {
               setShowReportModal(true);
             }
           }
@@ -899,11 +962,17 @@ export default function ProfileScreen() {
 
         Alert.alert('Menu', 'Choose an option', androidOptions);
       } else{
+        const blockText = isBlocked ? 'Unblock this user' : 'Block this user';
         Alert.alert(
           'Menu',
           'Choose an option',
           [
             { text: 'Cancel', style: 'cancel' },
+            {
+              text: blockText,
+              style: isBlocked ? 'default' : 'destructive',
+              onPress: handleBlockUser,
+            },
             {
               text: 'Report this profile',
               style: 'destructive',
@@ -1202,6 +1271,30 @@ export default function ProfileScreen() {
   }, [blips, sortBy, userLocation, selectedCategoryFilter, savedBlips]);
 
   // Show loading state with proper UI
+  // Show blocked profile state
+  if (isProfileBlocked) {
+    return (
+      <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
+        <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+          <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
+            <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
+          </TouchableOpacity>
+          <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Profile</Text>
+          <View style={styles.menuButton} />
+        </View>
+        <View style={styles.loadingContainer}>
+          <Text style={{ fontSize: 48, marginBottom: 16 }}>🚫</Text>
+          <Text style={[styles.loadingText, { color: isDarkMode ? '#E0E0E0' : '#333', fontSize: 18, fontWeight: '600' }]}>
+            Profile Not Available
+          </Text>
+          <Text style={[styles.loadingText, { color: isDarkMode ? '#A0A0A0' : '#666', marginTop: 8, textAlign: 'center', paddingHorizontal: 32 }]}>
+            This profile cannot be viewed due to blocking restrictions.
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
   if (isLoading) {
     return (
       <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
