@@ -27,7 +27,7 @@ export default function BottomNav({ currentTab, onTabChange, onCameraPress, user
   };
 
   return (
-    <View style={[styles.container, { paddingBottom: insets.bottom + (Platform.OS === 'android' ? 10 : 10) }]}>
+    <View style={[styles.container, { paddingBottom: insets.bottom - 10 }]}>
       <View style={styles.navBar}>
         {/* Home Tab */}
         <TouchableOpacity
@@ -123,7 +123,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     // paddingBottom is set dynamically using safe area insets
-    paddingTop: 12,
+    paddingTop: 0,
     backgroundColor: 'transparent',
   },
   navBar: {

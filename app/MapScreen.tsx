@@ -23,7 +23,7 @@ import MapHeader from '@/components/MapHeader';
 import { LinearGradient } from 'expo-linear-gradient';
 import { updateUserLocation } from '../lib/services/notifications';
 import { getUnreadCounts } from '../lib/services/notifications_optimized';
-import { darkMapStyle, customDarkMapStyle, retroWaveMapStyle, MapStyleType } from '../lib/mapStyles';
+import { darkMapStyle, customDarkMapStyle, retroWaveMapStyle, MapStyleType, isDaytime } from '../lib/mapStyles';
 
 // Helper to get environment variables (works in both dev and production)
 const getGoogleMapsApiKey = (): string => {
@@ -497,10 +497,25 @@ export default function MapScreen() {
   // New state for Figma-based UI
   const [selectedFilter, setSelectedFilter] = useState<FilterType>('public');
   const [currentNavTab, setCurrentNavTab] = useState<NavTab>('home');
-  const [mapStyle, setMapStyle] = useState<MapStyleType>('standard');
+  const [mapStyle, setMapStyle] = useState<MapStyleType>('auto');
+  const [showMapStyleIndicator, setShowMapStyleIndicator] = useState(false);
+  const mapStyleIndicatorTimeout = useRef<NodeJS.Timeout | null>(null);
+
+  // Determine if UI should be in dark mode
+  const isUIDarkMode = useMemo(() => {
+    if (mapStyle === 'auto') {
+      return !isDaytime(); // Dark mode at night
+    }
+    return mapStyle === 'dark' || mapStyle === 'custom' || mapStyle === 'retro';
+  }, [mapStyle]);
 
   // Get custom map style based on selection
   const getMapStyle = () => {
+    // Handle auto mode - switch based on time of day
+    if (mapStyle === 'auto') {
+      return isDaytime() ? undefined : customDarkMapStyle;
+    }
+
     switch (mapStyle) {
       case 'dark':
         return darkMapStyle;
@@ -513,20 +528,46 @@ export default function MapScreen() {
     }
   };
 
+  // Get map style display name
+  const getMapStyleName = (style: MapStyleType): string => {
+    const styleNames = {
+      'auto': 'Auto Mode',
+      'standard': 'Standard',
+      'dark': 'Dark Mode',
+      'custom': 'Custom Dark',
+      'retro': 'Retro Wave'
+    };
+    return styleNames[style];
+  };
+
   // Cycle through map styles
   const cycleMapStyle = () => {
-    const styles: MapStyleType[] = ['standard', 'dark', 'custom', 'retro'];
+    const styles: MapStyleType[] = ['auto', 'standard', 'dark', 'custom', 'retro'];
     const currentIndex = styles.indexOf(mapStyle);
     const nextIndex = (currentIndex + 1) % styles.length;
     setMapStyle(styles[nextIndex]);
 
     const styleNames = {
+      'auto': 'Auto',
       'standard': 'Standard',
       'dark': 'Dark Mode',
       'custom': 'Custom Dark',
       'retro': 'Retro Wave'
     };
     logger.log(`🎨 Map style: ${styleNames[styles[nextIndex]]}`);
+
+    // Show the map style indicator
+    setShowMapStyleIndicator(true);
+
+    // Clear existing timeout if any
+    if (mapStyleIndicatorTimeout.current) {
+      clearTimeout(mapStyleIndicatorTimeout.current);
+    }
+
+    // Hide after 2 seconds
+    mapStyleIndicatorTimeout.current = setTimeout(() => {
+      setShowMapStyleIndicator(false);
+    }, 2000);
   };
 
   // DEBUG: Check what config is actually loaded
@@ -617,10 +658,41 @@ export default function MapScreen() {
     logger.log('🔐 [MapScreen] User object:', JSON.stringify(user, null, 2));
   }, []);
 
+  // Cleanup: Clear map style indicator timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (mapStyleIndicatorTimeout.current) {
+        clearTimeout(mapStyleIndicatorTimeout.current);
+      }
+    };
+  }, []);
+
   // Log when user changes
   useEffect(() => {
     logger.log('🔐 [MapScreen] User changed:', user?.id || 'null');
   }, [user]);
+
+  // Auto mode: Check time periodically to update map style
+  useEffect(() => {
+    if (mapStyle !== 'auto') {
+      return;
+    }
+
+    let lastIsDaytime = isDaytime();
+
+    // Set up interval to check every minute
+    const interval = setInterval(() => {
+      const currentIsDaytime = isDaytime();
+      if (currentIsDaytime !== lastIsDaytime) {
+        lastIsDaytime = currentIsDaytime;
+        logger.log(`🎨 Auto mode: Switched to ${currentIsDaytime ? 'day' : 'night'} mode`);
+        // Force a re-render by setting the map region slightly
+        setMapRegion(prev => ({ ...prev }));
+      }
+    }, 60000); // Check every minute
+
+    return () => clearInterval(interval);
+  }, [mapStyle]);
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;
@@ -1710,18 +1782,38 @@ export default function MapScreen() {
           handleSearch(text);
         }}
         placeholder="Search by City"
+        isDarkMode={isUIDarkMode}
       />
 
       {/* MapHeader with Chat and Notification icons */}
       <MapHeader
         notificationCount={unreadCount}
         messageCount={unreadMessagesCount}
+        mapStyle={mapStyle}
+        onMapStylePress={cycleMapStyle}
+        isDarkMode={isUIDarkMode}
         onChatPress={() => router.push('/tabs/messages')}
         onNotificationPress={() => {
           router.push('/tabs/notifications');
           setUnreadCount(0);
         }}
       />
+
+      {/* Map Style Indicator */}
+      {showMapStyleIndicator && (
+        <View style={styles.mapStyleIndicator}>
+          <LinearGradient
+            colors={['#1F1F1F', '#2A2A2A']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={styles.mapStyleIndicatorContent}
+          >
+            <Text style={styles.mapStyleIndicatorText}>
+              {getMapStyleName(mapStyle)}
+            </Text>
+          </LinearGradient>
+        </View>
+      )}
 
       {/* Search Results Dropdown */}
       {showSearchResults && searchResults.length > 0 && (
@@ -1773,6 +1865,7 @@ export default function MapScreen() {
             setFilterCategoryName('');
           }
         }}
+        isDarkMode={isUIDarkMode}
       />
 
       {/* Saved Blips Filter Indicator */}
@@ -1997,23 +2090,6 @@ export default function MapScreen() {
           </Text>
         </View>
       )}
-
-      {/* Map Style Toggle Button */}
-      <TouchableOpacity
-        style={styles.mapStyleButton}
-        onPress={cycleMapStyle}
-      >
-        <Ionicons
-          name={mapStyle === 'standard' ? 'sunny' : 'moon'}
-          size={24}
-          color="#fff"
-        />
-        <Text style={styles.mapStyleButtonText}>
-          {mapStyle === 'standard' ? 'Standard' :
-           mapStyle === 'dark' ? 'Dark' :
-           mapStyle === 'custom' ? 'Custom' : 'Retro'}
-        </Text>
-      </TouchableOpacity>
 
       {/* Real-time notification banner */}
       {notification && (
@@ -2883,26 +2959,29 @@ const styles = StyleSheet.create({
     padding: 4,
     marginLeft: 8,
   },
-  mapStyleButton: {
+  // Map Style Indicator
+  mapStyleIndicator: {
     position: 'absolute',
-    top: 120,
-    right: 20,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 25,
-    flexDirection: 'row',
+    top: 180,
+    left: 0,
+    right: 0,
     alignItems: 'center',
-    gap: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 3.84,
-    elevation: 5,
+    zIndex: 150,
   },
-  mapStyleButtonText: {
-    color: '#fff',
-    fontSize: 13,
-    fontWeight: '600',
+  mapStyleIndicatorContent: {
+    paddingHorizontal: 32,
+    paddingVertical: 16,
+    borderRadius: 30,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  mapStyleIndicatorText: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.5,
   },
 });

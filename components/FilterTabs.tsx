@@ -8,9 +8,10 @@ export type FilterType = 'public' | 'followers' | 'friends' | 'myBlips' | 'filte
 interface FilterTabsProps {
   selectedFilter: FilterType;
   onFilterChange: (filter: FilterType) => void;
+  isDarkMode?: boolean;
 }
 
-export default function FilterTabs({ selectedFilter, onFilterChange }: FilterTabsProps) {
+export default function FilterTabs({ selectedFilter, onFilterChange, isDarkMode = false }: FilterTabsProps) {
   const insets = useSafeAreaInsets();
   const filters: { key: FilterType; label: string }[] = [
     { key: 'public', label: 'Public' },
@@ -51,6 +52,7 @@ export default function FilterTabs({ selectedFilter, onFilterChange }: FilterTab
               key={filter.key}
               style={[
                 styles.tab,
+                isDarkMode && !isSelected && { backgroundColor: '#2A2A2A' },
                 isSelected && !shouldUseGradient && styles.tabSelected,
                 shouldUseGradient && styles.tabGradient,
                 isSelected && isFilter && styles.tabFilterSelected,
@@ -69,6 +71,7 @@ export default function FilterTabs({ selectedFilter, onFilterChange }: FilterTab
               <Text
                 style={[
                   styles.tabText,
+                  isDarkMode && !isSelected && { color: '#FFFFFF' },
                   isSelected && styles.tabTextSelected,
                 ]}
               >

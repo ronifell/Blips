@@ -3,12 +3,17 @@ import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+type MapStyleType = 'standard' | 'dark' | 'custom' | 'retro' | 'auto';
+
 interface MapHeaderProps {
   notificationCount?: number;
   messageCount?: number;
   onChatPress: () => void;
   onNotificationPress: () => void;
   onMenuPress?: () => void;
+  mapStyle?: MapStyleType;
+  onMapStylePress?: () => void;
+  isDarkMode?: boolean;
 }
 
 export default function MapHeader({
@@ -17,18 +22,45 @@ export default function MapHeader({
   onChatPress,
   onNotificationPress,
   onMenuPress,
+  mapStyle = 'auto',
+  onMapStylePress,
+  isDarkMode = false,
 }: MapHeaderProps) {
   const insets = useSafeAreaInsets();
 
+  const getMapStyleIcon = () => {
+    if (mapStyle === 'auto') {
+      return 'partly-sunny-outline';
+    } else if (mapStyle === 'standard') {
+      return 'sunny-outline';
+    } else {
+      return 'moon-outline';
+    }
+  };
+
+  const iconColor = isDarkMode ? '#FFFFFF' : '#000';
+  const buttonBg = isDarkMode ? '#2A2A2A' : '#fff';
+
   return (
     <View style={[styles.container, { top: insets.top + (Platform.OS === 'android' ? 10 : 5) }]}>
+      {/* Map Style Icon */}
+      {onMapStylePress && (
+        <TouchableOpacity
+          style={[styles.iconButton, { backgroundColor: buttonBg }]}
+          onPress={onMapStylePress}
+          activeOpacity={0.7}
+        >
+          <Ionicons name={getMapStyleIcon()} size={22} color={iconColor} />
+        </TouchableOpacity>
+      )}
+
       {/* Chat Icon with Badge */}
       <TouchableOpacity
-        style={styles.iconButton}
+        style={[styles.iconButton, { backgroundColor: buttonBg }]}
         onPress={onChatPress}
         activeOpacity={0.7}
       >
-        <Ionicons name="chatbubble-outline" size={24} color="#000" />
+        <Ionicons name="chatbubble-outline" size={24} color={iconColor} />
         {messageCount > 0 && (
           <View style={styles.badge}>
             <Text style={styles.badgeText}>
@@ -40,11 +72,11 @@ export default function MapHeader({
 
       {/* Notification Icon with Badge */}
       <TouchableOpacity
-        style={styles.iconButton}
+        style={[styles.iconButton, { backgroundColor: buttonBg }]}
         onPress={onNotificationPress}
         activeOpacity={0.7}
       >
-        <Ionicons name="notifications-outline" size={24} color="#000" />
+        <Ionicons name="notifications-outline" size={24} color={iconColor} />
         {notificationCount > 0 && (
           <View style={styles.badge}>
             <Text style={styles.badgeText}>
@@ -57,11 +89,11 @@ export default function MapHeader({
       {/* Menu Icon (optional) */}
       {onMenuPress && (
         <TouchableOpacity
-          style={styles.iconButton}
+          style={[styles.iconButton, { backgroundColor: buttonBg }]}
           onPress={onMenuPress}
           activeOpacity={0.7}
         >
-          <Ionicons name="menu" size={24} color="#000" />
+          <Ionicons name="menu" size={24} color={iconColor} />
         </TouchableOpacity>
       )}
     </View>

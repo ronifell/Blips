@@ -257,4 +257,14 @@ export const retroWaveMapStyle = [
   }
 ];
 
-export type MapStyleType = 'standard' | 'dark' | 'custom' | 'retro';
+export type MapStyleType = 'standard' | 'dark' | 'custom' | 'retro' | 'auto';
+
+/**
+ * Determines if it's currently daytime or nighttime based on local time
+ * Day: 6:00 AM - 6:00 PM
+ * Night: 6:00 PM - 6:00 AM
+ */
+export function isDaytime(): boolean {
+  const hour = new Date().getHours();
+  return hour >= 6 && hour < 18;
+}
