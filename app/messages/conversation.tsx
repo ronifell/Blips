@@ -15,6 +15,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useAuth } from '../../lib/contexts/AuthContext';
+import { useDarkMode } from '../../lib/contexts/DarkModeContext';
 import { supabase } from '../../lib/supabase';
 import {
   getConversationMessages,
@@ -31,6 +32,7 @@ import { useSubscriptionManager } from '../../lib/hooks/useSubscriptionManager';
 export default function ConversationScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const { isDarkMode } = useDarkMode();
   const subManager = useSubscriptionManager();
   const params = useLocalSearchParams<{
     conversationId: string;
@@ -205,12 +207,14 @@ export default function ConversationScreen() {
           style={[
             styles.messageBubble,
             isOwnMessage ? styles.ownMessageBubble : styles.otherMessageBubble,
+            !isOwnMessage && isDarkMode && { backgroundColor: '#2A2A2A' },
           ]}
         >
           <Text
             style={[
               styles.messageText,
               isOwnMessage ? styles.ownMessageText : styles.otherMessageText,
+              !isOwnMessage && isDarkMode && { color: '#FFFFFF' },
             ]}
           >
             {item.content}
@@ -221,6 +225,7 @@ export default function ConversationScreen() {
             style={[
               styles.timestamp,
               isOwnMessage ? styles.ownTimestamp : styles.otherTimestamp,
+              isDarkMode && { color: '#A0A0A0' },
             ]}
           >
             {getTimeDisplay(item.created_at)}
@@ -232,14 +237,20 @@ export default function ConversationScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
     >
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[
+        styles.header,
+        {
+          backgroundColor: isDarkMode ? '#2A2A2A' : '#fff',
+          borderBottomColor: isDarkMode ? '#3A3A3A' : '#E0E0E0'
+        }
+      ]}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backIcon}>←</Text>
+          <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.headerCenter}
@@ -265,7 +276,9 @@ export default function ConversationScreen() {
             )}
           </View>
           <View style={styles.headerTitleContainer}>
-            <Text style={styles.headerTitle}>{params.username}</Text>
+            <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+              {params.username}
+            </Text>
             {otherUserData?.is_verified && (
               <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" />
             )}
@@ -309,11 +322,23 @@ export default function ConversationScreen() {
       )}
 
       {/* Input Bar */}
-      <View style={styles.inputContainer}>
+      <View style={[
+        styles.inputContainer,
+        {
+          backgroundColor: isDarkMode ? '#2A2A2A' : '#fff',
+          borderTopColor: isDarkMode ? '#3A3A3A' : '#E0E0E0'
+        }
+      ]}>
         <TextInput
-          style={styles.input}
+          style={[
+            styles.input,
+            {
+              backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5',
+              color: isDarkMode ? '#FFFFFF' : '#000'
+            }
+          ]}
           placeholder={`Message ${params.username}...`}
-          placeholderTextColor="#999"
+          placeholderTextColor={isDarkMode ? '#666' : '#999'}
           value={inputText}
           onChangeText={setInputText}
           multiline

@@ -12,6 +12,7 @@ import {
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
+import { useDarkMode } from '../lib/contexts/DarkModeContext';
 import { Ionicons } from '@expo/vector-icons';
 import { logger } from '@/lib/utils/logger';
 import { EmptyState } from '@/components/EmptyState';
@@ -27,6 +28,7 @@ export default function FriendsListScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const { user } = useAuth();
+  const { isDarkMode } = useDarkMode();
   const userId = (params.userId as string) || user?.id;
 
   const [friends, setFriends] = useState<Friend[]>([]);
@@ -102,7 +104,10 @@ export default function FriendsListScreen() {
 
   const renderFriend = ({ item }: { item: Friend }) => (
     <TouchableOpacity
-      style={styles.friendItem}
+      style={[
+        styles.friendItem,
+        { borderBottomColor: isDarkMode ? '#3A3A3A' : '#f0f0f0' }
+      ]}
       onPress={() => router.push({
         pathname: '/profile/[userId]',
         params: { userId: item.id }
@@ -120,7 +125,9 @@ export default function FriendsListScreen() {
         )}
       </View>
       <View style={styles.friendInfo}>
-        <Text style={styles.friendUsername}>@{item.username}</Text>
+        <Text style={[styles.friendUsername, { color: isDarkMode ? '#FFFFFF' : '#000' }]}>
+          @{item.username}
+        </Text>
         {item.is_verified && (
           <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" style={styles.verifiedBadge} />
         )}
@@ -129,30 +136,39 @@ export default function FriendsListScreen() {
   );
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#fff' }]}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[
+        styles.header,
+        {
+          backgroundColor: isDarkMode ? '#2A2A2A' : '#fff',
+          borderBottomColor: isDarkMode ? '#3A3A3A' : '#f0f0f0'
+        }
+      ]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color="#000" />
+          <Ionicons name="arrow-back" size={24} color={isDarkMode ? '#FFFFFF' : '#000'} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Friends</Text>
+        <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#000' }]}>Friends</Text>
         <View style={styles.headerPlaceholder} />
       </View>
 
       {/* Search Bar */}
-      <View style={styles.searchContainer}>
-        <Ionicons name="search" size={20} color="#999" style={styles.searchIcon} />
+      <View style={[
+        styles.searchContainer,
+        { backgroundColor: isDarkMode ? '#2A2A2A' : '#f5f5f5' }
+      ]}>
+        <Ionicons name="search" size={20} color={isDarkMode ? '#B0B0B0' : '#999'} style={styles.searchIcon} />
         <TextInput
-          style={styles.searchInput}
+          style={[styles.searchInput, { color: isDarkMode ? '#FFFFFF' : '#000' }]}
           placeholder="Search friends..."
-          placeholderTextColor="#999"
+          placeholderTextColor={isDarkMode ? '#666' : '#999'}
           value={searchQuery}
           onChangeText={setSearchQuery}
           autoCapitalize="none"
         />
         {searchQuery.length > 0 && (
           <TouchableOpacity onPress={() => setSearchQuery('')}>
-            <Ionicons name="close-circle" size={20} color="#999" />
+            <Ionicons name="close-circle" size={20} color={isDarkMode ? '#B0B0B0' : '#999'} />
           </TouchableOpacity>
         )}
       </View>
@@ -161,7 +177,9 @@ export default function FriendsListScreen() {
       {isLoading ? (
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#FF6B9D" />
-          <Text style={styles.loadingText}>Loading friends...</Text>
+          <Text style={[styles.loadingText, { color: isDarkMode ? '#E0E0E0' : '#666' }]}>
+            Loading friends...
+          </Text>
         </View>
       ) : loadError ? (
         <EmptyState
