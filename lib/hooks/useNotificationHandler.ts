@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { InteractionManager } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
 import { logger } from '../utils/logger';
@@ -28,15 +27,12 @@ export function useNotificationHandler() {
     });
 
     // Check if app was opened from a notification
-    // Use InteractionManager to run after all interactions (including mounting) are complete
-    InteractionManager.runAfterInteractions(() => {
-      Notifications.getLastNotificationResponseAsync().then(response => {
-        if (response) {
-          const data = response.notification.request.content.data;
-          logger.log('📬 App opened from notification:', data);
-          handleNotificationTap(data);
-        }
-      });
+    Notifications.getLastNotificationResponseAsync().then(response => {
+      if (response) {
+        const data = response.notification.request.content.data;
+        logger.log('📬 App opened from notification:', data);
+        handleNotificationTap(data);
+      }
     });
 
     return () => {

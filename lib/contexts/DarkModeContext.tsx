@@ -11,15 +11,14 @@ const DarkModeContext = createContext<DarkModeContextType | undefined>(undefined
 
 export function DarkModeProvider({ children }: { children: ReactNode }) {
   const [mapStyle, setMapStyle] = useState<MapStyleType>('auto');
-  const [currentIsDaytime, setCurrentIsDaytime] = useState(isDaytime());
 
   // Calculate if UI should be in dark mode
   const isDarkMode = React.useMemo(() => {
     if (mapStyle === 'auto') {
-      return !currentIsDaytime; // Dark mode at night
+      return !isDaytime(); // Dark mode at night
     }
     return mapStyle === 'dark' || mapStyle === 'custom' || mapStyle === 'retro';
-  }, [mapStyle, currentIsDaytime]);
+  }, [mapStyle]);
 
   // Auto mode: Check time periodically to update map style
   useEffect(() => {
@@ -27,10 +26,16 @@ export function DarkModeProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    let lastIsDaytime = isDaytime();
+
     // Set up interval to check every minute
     const interval = setInterval(() => {
-      const newIsDaytime = isDaytime();
-      setCurrentIsDaytime(newIsDaytime);
+      const currentIsDaytime = isDaytime();
+      if (currentIsDaytime !== lastIsDaytime) {
+        lastIsDaytime = currentIsDaytime;
+        // Force a re-render by setting the map style again
+        setMapStyle('auto');
+      }
     }, 60000); // Check every minute
 
     return () => clearInterval(interval);
