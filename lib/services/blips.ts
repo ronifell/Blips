@@ -171,11 +171,11 @@ export async function getNearbyBlips(
     // Get current user
     const { data: { user } } = await supabase.auth.getUser();
 
-    // Fetch blips with MINIMAL columns for map markers (lazy-load full details when needed)
+    // Fetch blips with optimized columns (keep video_url and thumbnail_url for playback)
     // Only exclude blips scheduled for the future (not blips whose scheduled time has passed)
-    // Removed: video_url, thumbnail_url, title, description, duration (will be fetched on-demand via getBlipById)
+    // Removed only: title, description, duration (not needed for map/playback)
     const now = new Date().toISOString();
-    const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,scheduled_at,user:users(is_private),category:categories(name)&or=(scheduled_at.is.null,scheduled_at.lte.${now})&limit=30`;
+    const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,scheduled_at,video_url,thumbnail_url,user:users(is_private),category:categories(name)&or=(scheduled_at.is.null,scheduled_at.lte.${now})&limit=30`;
 
     const response = await fetch(url, {
       method: 'GET',
