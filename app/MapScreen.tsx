@@ -594,6 +594,7 @@ export default function MapScreen() {
   const mapRegionDebounceRef = useRef<NodeJS.Timeout | null>(null);
   const isInitialLoadRef = useRef(true);
   const lastFocusedBlipIdRef = useRef<string | null>(null);
+  const refetchDebounceRef = useRef<NodeJS.Timeout | null>(null);
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [categoryColors, setCategoryColors] = useState<Record<string, string>>({});
 
@@ -1042,6 +1043,7 @@ export default function MapScreen() {
   }, [user]);
 
   // Subscribe to real-time blip changes (for scheduled blips becoming active)
+  // Uses 3-second debounce to prevent rapid-fire refetches and reduce database egress
   useEffect(() => {
     if (!location) return;
 
@@ -1055,15 +1057,30 @@ export default function MapScreen() {
           table: 'blips',
         },
         () => {
-          // Refresh blips when any blip is inserted, updated, or deleted
-          logger.log('🔄 Blip change detected, refreshing map...');
-          fetchNearbyBlips(location.latitude, location.longitude);
+          // Debounce refetch - wait 3 seconds before refetching
+          // Prevents rapid-fire refetches when multiple blips change
+          logger.log('🔄 Blip change detected, scheduling refresh in 3s...');
+
+          // Clear any existing timeout
+          if (refetchDebounceRef.current) {
+            clearTimeout(refetchDebounceRef.current);
+          }
+
+          // Set new timeout for 3 seconds
+          refetchDebounceRef.current = setTimeout(() => {
+            logger.log('🔄 Debounce complete, refreshing map...');
+            fetchNearbyBlips(location.latitude, location.longitude);
+          }, 3000);
         }
       )
       .subscribe();
 
     return () => {
       blipsChannel.unsubscribe();
+      // Clean up any pending timeouts when effect unmounts
+      if (refetchDebounceRef.current) {
+        clearTimeout(refetchDebounceRef.current);
+      }
     };
   }, [location, activeFilter]);
 

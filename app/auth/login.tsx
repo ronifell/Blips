@@ -138,6 +138,7 @@ export default function LoginScreen() {
       // Clear any existing session before signup
       logger.log('🔐 [SignUp] Clearing any existing session before signup...');
       await supabase.auth.signOut();
+      logger.log('🔐 [SignUp] Session cleared, calling signUp...');
 
       const { data, error } = await supabase.auth.signUp({
         email: email.trim(),
@@ -149,13 +150,20 @@ export default function LoginScreen() {
         }
       });
 
+      logger.log('🔐 [SignUp] SignUp response received');
+      logger.log('🔐 [SignUp] Data:', JSON.stringify(data, null, 2));
+      logger.log('🔐 [SignUp] Error:', error);
+
       if (error) {
+        logger.error('🔐 [SignUp] Error during signup:', error);
         Alert.alert('Sign Up Failed', error.message);
         setIsLoading(false);
         return;
       }
 
+      logger.log('🔐 [SignUp] No error, checking user...');
       if (data.user) {
+        logger.log('🔐 [SignUp] User exists:', data.user.id);
         // Profile is automatically created by database trigger
         // No need to manually create it here
 
@@ -194,8 +202,12 @@ export default function LoginScreen() {
         }
       }
     } catch (error: any) {
-      Alert.alert('Error', error.message);
+      logger.error('🔐 [SignUp] Caught exception:', error);
+      logger.error('🔐 [SignUp] Error message:', error?.message);
+      logger.error('🔐 [SignUp] Error stack:', error?.stack);
+      Alert.alert('Error', error?.message || 'Unknown error occurred');
     } finally {
+      logger.log('🔐 [SignUp] Finally block - setting loading to false');
       setIsLoading(false);
     }
   };
