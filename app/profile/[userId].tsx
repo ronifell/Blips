@@ -611,35 +611,73 @@ export default function ProfileScreen() {
       setFriendRequestSent(false);
       // Don't change isFollowing state - keep the follow status as is
     } else {
-      // Send friend request
-      await supabase
+      // Check if the other user already sent us a friend request
+      const { data: existingRequest } = await supabase
         .from('friend_requests')
-        .insert([
-          {
-            sender_id: currentUser.id,
-            receiver_id: userId,
-            status: 'pending',
-          },
-        ]);
+        .select('id')
+        .eq('sender_id', userId)
+        .eq('receiver_id', currentUser.id)
+        .eq('status', 'pending')
+        .single();
 
-      // Auto-follow when sending friend request (one-way)
-      const { error: followError } = await supabase
-        .from('followers')
-        .insert([
-          {
-            follower_id: currentUser.id,
-            following_id: userId,
-          },
-        ]);
+      if (existingRequest) {
+        // Accept their existing request instead of creating a new one
+        await supabase
+          .from('friend_requests')
+          .update({ status: 'accepted' })
+          .eq('id', existingRequest.id);
 
-      // Ignore duplicate key errors (user may already be following)
-      if (followError && followError.code !== '23505') {
-        logger.error('Error creating follower relationship:', followError);
+        // Auto-follow when becoming friends (one-way)
+        const { error: followError } = await supabase
+          .from('followers')
+          .insert([
+            {
+              follower_id: currentUser.id,
+              following_id: userId,
+            },
+          ]);
+
+        // Ignore duplicate key errors (user may already be following)
+        if (followError && followError.code !== '23505') {
+          logger.error('Error creating follower relationship:', followError);
+        }
+
+        // Update UI - now friends, not just request sent
+        setAreFriends(true);
+        setIsFollowing(true);
+        setFollowersCount(prev => prev + 1);
+        setFriendsCount(prev => prev + 1);
+      } else {
+        // No existing request from them, send a new friend request
+        await supabase
+          .from('friend_requests')
+          .insert([
+            {
+              sender_id: currentUser.id,
+              receiver_id: userId,
+              status: 'pending',
+            },
+          ]);
+
+        // Auto-follow when sending friend request (one-way)
+        const { error: followError } = await supabase
+          .from('followers')
+          .insert([
+            {
+              follower_id: currentUser.id,
+              following_id: userId,
+            },
+          ]);
+
+        // Ignore duplicate key errors (user may already be following)
+        if (followError && followError.code !== '23505') {
+          logger.error('Error creating follower relationship:', followError);
+        }
+
+        setFriendRequestSent(true);
+        setIsFollowing(true); // Update UI state
+        setFollowersCount(prev => prev + 1); // Update count
       }
-
-      setFriendRequestSent(true);
-      setIsFollowing(true); // Update UI state
-      setFollowersCount(prev => prev + 1); // Update count
     }
   };
 
