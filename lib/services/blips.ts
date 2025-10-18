@@ -75,6 +75,7 @@ export async function createBlip(input: CreateBlipInput): Promise<Blip | null> {
     }
 
     // Notify nearby friends about the new blip
+    // ONLY for immediate blips, NOT for scheduled blips (they get notified when activated)
     try {
       const { data: userData } = await supabase
         .from('users')
@@ -82,7 +83,7 @@ export async function createBlip(input: CreateBlipInput): Promise<Blip | null> {
         .eq('id', user.id)
         .single();
 
-      if (userData && data) {
+      if (userData && data && !input.is_scheduled) {
         await notifyNearbyFriendsOfNewBlip(
           user.id,
           userData.username,

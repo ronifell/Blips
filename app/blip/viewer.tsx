@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, StyleSheet, TouchableOpacity, Text, Image, Alert, ActionSheetIOS, Platform, Modal, TextInput, ScrollView, ActivityIndicator, KeyboardAvoidingView } from 'react-native';
+import { View, StyleSheet, TouchableOpacity, Text, Image, Alert, ActionSheetIOS, Platform, Modal, TextInput, ScrollView, ActivityIndicator, KeyboardAvoidingView, Linking } from 'react-native';
 import { Video, ResizeMode } from 'expo-av';
 import { BlurView } from 'expo-blur';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
@@ -61,6 +61,34 @@ export default function BlipViewer() {
   const [currentCategoryId, setCurrentCategoryId] = useState<string | null>(null);
   const [isSaved, setIsSaved] = useState(false);
   const [blipOwnerId, setBlipOwnerId] = useState<string | null>(null);
+
+  // Open native maps app with directions to blip location
+  const openDirections = async () => {
+    const destination = `${blipLatitude},${blipLongitude}`;
+
+    // Create URL for different map providers
+    const appleMapsUrl = `maps://app?daddr=${destination}`;
+    const googleMapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${destination}`;
+
+    try {
+      // On iOS, try Apple Maps first
+      if (Platform.OS === 'ios') {
+        const canOpenAppleMaps = await Linking.canOpenURL(appleMapsUrl);
+        if (canOpenAppleMaps) {
+          await Linking.openURL(appleMapsUrl);
+        } else {
+          // Fallback to Google Maps in browser
+          await Linking.openURL(googleMapsUrl);
+        }
+      } else {
+        // On Android, open Google Maps (will prompt to choose app if multiple map apps installed)
+        await Linking.openURL(googleMapsUrl);
+      }
+    } catch (error) {
+      logger.error('Error opening maps:', error);
+      Alert.alert('Error', 'Could not open maps application');
+    }
+  };
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;
@@ -163,7 +191,14 @@ export default function BlipViewer() {
             `You must be within 100ft of this blip to watch it. You are currently ${formattedDistance} away.`,
             [
               {
-                text: 'OK',
+                text: 'Get Directions',
+                onPress: async () => {
+                  await openDirections();
+                  router.back();
+                }
+              },
+              {
+                text: 'Go Back',
                 onPress: () => router.back()
               }
             ]
@@ -230,7 +265,14 @@ export default function BlipViewer() {
                   `You moved too far from this blip. You are currently ${formattedDistance} away.`,
                   [
                     {
-                      text: 'OK',
+                      text: 'Get Directions',
+                      onPress: async () => {
+                        await openDirections();
+                        router.back();
+                      }
+                    },
+                    {
+                      text: 'Go Back',
                       onPress: () => router.back()
                     }
                   ]

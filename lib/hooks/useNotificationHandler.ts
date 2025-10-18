@@ -13,37 +13,29 @@ export function useNotificationHandler() {
   const responseListener = useRef<Notifications.Subscription>();
 
   useEffect(() => {
-    // Handle notification taps when app is in foreground
-    notificationListener.current = Notifications.addNotificationReceivedListener(notification => {
-      logger.log('📬 Notification received (foreground):', notification);
-    });
-
-    // Handle notification taps (app in background or killed)
-    responseListener.current = Notifications.addNotificationResponseReceivedListener(async response => {
-      const data = response.notification.request.content.data;
-      logger.log('📬 Notification tapped:', data);
-
-      await handleNotificationTap(data);
-    });
-
-    // Check if app was opened from a notification
-    const timeoutId = setTimeout(() => {
-      Notifications.getLastNotificationResponseAsync().then(response => {
-        if (response) {
-          const data = response.notification.request.content.data;
-          logger.log('📬 App opened from notification:', data);
-          handleNotificationTap(data);
-        }
+    // Delay listener setup to ensure all components are mounted
+    const setupTimeout = setTimeout(() => {
+      // Handle notification taps when app is in foreground
+      notificationListener.current = Notifications.addNotificationReceivedListener(notification => {
+        logger.log('📬 Notification received (foreground):', notification);
       });
-    }, 100);
+
+      // Handle notification taps (app in background or killed)
+      responseListener.current = Notifications.addNotificationResponseReceivedListener(async response => {
+        const data = response.notification.request.content.data;
+        logger.log('📬 Notification tapped:', data);
+
+        await handleNotificationTap(data);
+      });
+    }, 1500);
 
     return () => {
-      clearTimeout(timeoutId);
+      clearTimeout(setupTimeout);
       if (notificationListener.current) {
-        Notifications.removeNotificationSubscription(notificationListener.current);
+        notificationListener.current.remove();
       }
       if (responseListener.current) {
-        Notifications.removeNotificationSubscription(responseListener.current);
+        responseListener.current.remove();
       }
     };
   }, []);
