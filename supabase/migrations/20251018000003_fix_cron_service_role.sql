@@ -22,7 +22,7 @@ SELECT cron.schedule(
       url := 'https://obtsdsztblemlbvcrcdy.supabase.co/functions/v1/process-scheduled-blips',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
-        'Authorization', 'Bearer YOUR_SERVICE_ROLE_KEY_HERE'
+        'Authorization', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9idHNkc3p0YmxlbWxidmNyY2R5Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc1OTYwMzAyNywiZXhwIjoyMDc1MTc5MDI3fQ.nKlIbp2y8uTqODEqDJ0TbmigNrQDDpblytnn-C47DJM'
       ),
       body := '{}'::jsonb
     ) as request_id;
