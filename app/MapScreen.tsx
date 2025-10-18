@@ -593,6 +593,7 @@ export default function MapScreen() {
   const [clusterSortBy, setClusterSortBy] = useState<'likes' | 'newest' | 'oldest' | 'views'>('likes');
   const mapRegionDebounceRef = useRef<NodeJS.Timeout | null>(null);
   const isInitialLoadRef = useRef(true);
+  const lastFocusedBlipIdRef = useRef<string | null>(null);
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [categoryColors, setCategoryColors] = useState<Record<string, string>>({});
 
@@ -604,14 +605,21 @@ export default function MapScreen() {
   }, [filterUserId, filterUsername, filterCategoryId, filterCategoryName, showSavedBlips]);
 
   // Handle focus on specific blip from notification
+  // Only zoom ONCE per notification - don't re-zoom when blips array changes
   useEffect(() => {
     const focusBlipId = params.focusBlipId as string;
-    if (focusBlipId && mapRef.current) {
+
+    // Skip if no focusBlipId or if we've already focused on this blip
+    if (!focusBlipId || lastFocusedBlipIdRef.current === focusBlipId) {
+      return;
+    }
+
+    if (mapRef.current) {
       // Find the blip in the list
       const targetBlip = blips.find(b => b.id === focusBlipId);
 
       if (targetBlip) {
-        logger.log('🎯 Focusing on blip:', focusBlipId);
+        logger.log('🎯 Focusing on blip (one-time):', focusBlipId);
 
         // Animate map to blip location with zoom
         mapRef.current.animateToRegion({
@@ -623,6 +631,9 @@ export default function MapScreen() {
 
         // Set as selected blip to show details
         setSelectedBlip(targetBlip);
+
+        // Mark this blip as focused so we don't focus again
+        lastFocusedBlipIdRef.current = focusBlipId;
       }
     }
   }, [params.focusBlipId, blips]);
