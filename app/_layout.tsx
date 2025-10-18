@@ -1,5 +1,6 @@
 import { Stack } from 'expo-router';
 import { AuthProvider } from '../lib/contexts/AuthContext';
+import { DarkModeProvider } from '../lib/contexts/DarkModeContext';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useNotificationHandler } from '../lib/hooks/useNotificationHandler';
@@ -25,7 +26,9 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <ErrorBoundary>
         <AuthProvider>
-          <RootLayoutNav />
+          <DarkModeProvider>
+            <RootLayoutNav />
+          </DarkModeProvider>
         </AuthProvider>
       </ErrorBoundary>
     </SafeAreaProvider>

@@ -25,6 +25,7 @@ import { BlurView } from 'expo-blur';
 import Constants from 'expo-constants';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
+import { useDarkMode } from '../../lib/contexts/DarkModeContext';
 import { uploadProfileImage } from '../../lib/services/storage';
 import { getBlipLikes, getSavedBlipsCount, getSavedBlips } from '../../lib/services/blips';
 import { getOrCreateConversation } from '../../lib/services/messages';
@@ -282,6 +283,7 @@ export default function ProfileScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const { user: currentUser, isAdmin } = useAuth();
+  const { isDarkMode } = useDarkMode();
   const userId = params.userId as string;
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -1201,17 +1203,19 @@ export default function ProfileScreen() {
   // Show loading state with proper UI
   if (isLoading) {
     return (
-      <View style={styles.container}>
-        <View style={styles.header}>
+      <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
+        <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
           <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-            <Text style={styles.backIcon}>←</Text>
+            <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Profile</Text>
+          <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Profile</Text>
           <View style={styles.menuButton} />
         </View>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#FF6B9D" />
-          <Text style={styles.loadingText}>Loading profile...</Text>
+          <Text style={[styles.loadingText, { color: isDarkMode ? '#E0E0E0' : '#333' }]}>
+            Loading profile...
+          </Text>
         </View>
       </View>
     );
@@ -1220,17 +1224,17 @@ export default function ProfileScreen() {
   // Show error state with retry option
   if (loadError || !profile) {
     return (
-      <View style={styles.container}>
-        <View style={styles.header}>
+      <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
+        <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
           <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-            <Text style={styles.backIcon}>←</Text>
+            <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Profile</Text>
+          <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Profile</Text>
           <View style={styles.menuButton} />
         </View>
         <View style={styles.errorContainer}>
           <Text style={styles.errorIcon}>⚠️</Text>
-          <Text style={styles.errorText}>
+          <Text style={[styles.errorText, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
             {loadError || 'Profile not found'}
           </Text>
           <TouchableOpacity
@@ -1270,11 +1274,13 @@ export default function ProfileScreen() {
   const ListHeaderComponent = () => (
     <>
       {/* Profile Info */}
-      <View style={styles.profileSection}>
+      <View style={[styles.profileSection, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
           <View style={styles.statsRow}>
             <TouchableOpacity style={styles.statItem}>
-              <Text style={styles.statNumber}>{formatCount(followersCount)}</Text>
-              <Text style={styles.statLabel}>Followers</Text>
+              <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                {formatCount(followersCount)}
+              </Text>
+              <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Followers</Text>
             </TouchableOpacity>
 
             <View style={styles.avatarContainer}>
@@ -1312,30 +1318,39 @@ export default function ProfileScreen() {
                 params: { userId: userId }
               })}
             >
-              <Text style={styles.statNumber}>{formatCount(friendsCount)}</Text>
-              <Text style={styles.statLabel}>Friends</Text>
+              <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                {formatCount(friendsCount)}
+              </Text>
+              <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Friends</Text>
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.displayName}>
+          <Text style={[styles.displayName, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
             {profile.display_name || profile.username}
           </Text>
 
           {profile.location && (
             <View style={styles.locationRow}>
               <Text style={styles.locationIcon}>📍</Text>
-              <Text style={styles.locationText}>{profile.location}</Text>
+              <Text style={[styles.locationText, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>
+                {profile.location}
+              </Text>
             </View>
           )}
 
           {profile.bio && (
-            <Text style={styles.bio}>{profile.bio}</Text>
+            <Text style={[styles.bio, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>{profile.bio}</Text>
           )}
 
           {/* Total Blips Stat */}
-          <View style={styles.totalBlipsContainer}>
+          <View style={[
+            styles.totalBlipsContainer,
+            { backgroundColor: isDarkMode ? '#1A1A1A' : '#F8F8F8' }
+          ]}>
             <Text style={styles.totalBlipsNumber}>{formatCount(blips.length)}</Text>
-            <Text style={styles.totalBlipsLabel}>Total Blips</Text>
+            <Text style={[styles.totalBlipsLabel, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+              Total Blips
+            </Text>
           </View>
 
           {/* Action Buttons */}
@@ -1383,9 +1398,11 @@ export default function ProfileScreen() {
 
       {/* Categories Section */}
       {(categories.length > 0 || (isOwnProfile && savedBlipsCount > 0)) && (
-        <View style={styles.categoriesSection}>
+        <View style={[styles.categoriesSection, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
           <View style={styles.categoriesHeader}>
-            <Text style={styles.categoriesTitle}>Categories</Text>
+            <Text style={[styles.categoriesTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+              Categories
+            </Text>
             {isOwnProfile && (
               <TouchableOpacity
                 style={styles.addCategoryButton}
@@ -1398,8 +1415,11 @@ export default function ProfileScreen() {
 
           {/* Show active filter indicator */}
           {selectedCategoryFilter && (
-            <View style={styles.categoryFilterIndicator}>
-              <Text style={styles.categoryFilterText}>
+            <View style={[
+              styles.categoryFilterIndicator,
+              { backgroundColor: isDarkMode ? '#1A1A1A' : '#F0F0F0' }
+            ]}>
+              <Text style={[styles.categoryFilterText, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
                 Showing: {selectedCategoryFilter === 'SAVED_BLIPS' ? 'Saved Blips' : categories.find(c => c.id === selectedCategoryFilter)?.name || 'Category'}
               </Text>
               <TouchableOpacity
@@ -1518,11 +1538,11 @@ export default function ProfileScreen() {
       )}
 
       {/* Sorting and Map Controls */}
-      <View style={styles.controlsContainer}>
+      <View style={[styles.controlsContainer, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
         <View style={styles.sortingContainer}>
-          <Text style={styles.allLabel}>All</Text>
+          <Text style={[styles.allLabel, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>All</Text>
           <TouchableOpacity
-            style={styles.sortButton}
+            style={[styles.sortButton, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}
             onPress={() => {
               const options = ['Nearest', 'Furthest', 'Most Liked', 'Newest'];
               const currentIndex = options.findIndex(opt => opt.toLowerCase().replace(' ', '_') === sortBy);
@@ -1555,13 +1575,13 @@ export default function ProfileScreen() {
               }
             }}
           >
-            <Text style={styles.sortButtonText}>
+            <Text style={[styles.sortButtonText, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
               {sortBy === 'newest' ? 'Newest' :
                sortBy === 'nearest' ? 'Nearest' :
                sortBy === 'furthest' ? 'Furthest' :
                'Most Liked'}
             </Text>
-            <Text style={styles.sortButtonIcon}>▼</Text>
+            <Text style={[styles.sortButtonIcon, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>▼</Text>
           </TouchableOpacity>
         </View>
 
@@ -1588,14 +1608,16 @@ export default function ProfileScreen() {
   );
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backIcon}>←</Text>
+          <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
         </TouchableOpacity>
         <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>@{profile.username}</Text>
+          <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+            @{profile.username}
+          </Text>
           {profile.is_verified && (
             <View style={styles.headerVerifiedBadge}>
               <Text style={styles.verifiedIcon}>✓</Text>
@@ -1603,7 +1625,7 @@ export default function ProfileScreen() {
           )}
         </View>
         <TouchableOpacity style={styles.menuButton} onPress={handleMenuPress}>
-          <Text style={styles.menuIcon}>⋮</Text>
+          <Text style={[styles.menuIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>⋮</Text>
         </TouchableOpacity>
       </View>
 
@@ -1631,9 +1653,14 @@ export default function ProfileScreen() {
         onRequestClose={() => setShowReportModal(false)}
       >
         <View style={styles.reportModalOverlay}>
-          <View style={styles.reportModalContent}>
+          <View style={[
+            styles.reportModalContent,
+            { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }
+          ]}>
             <View style={styles.reportModalHeader}>
-              <Text style={styles.reportModalTitle}>Report this profile</Text>
+              <Text style={[styles.reportModalTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                Report this profile
+              </Text>
               <TouchableOpacity
                 style={styles.reportModalClose}
                 onPress={() => {
@@ -1642,22 +1669,28 @@ export default function ProfileScreen() {
                   setReportDetails('');
                 }}
               >
-                <Text style={styles.reportModalCloseText}>✕</Text>
+                <Text style={[styles.reportModalCloseText, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                  ✕
+                </Text>
               </TouchableOpacity>
             </View>
 
             <ScrollView style={styles.reportModalBody}>
-              <Text style={styles.reportLabel}>Select a reason:</Text>
+              <Text style={[styles.reportLabel, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                Select a reason:
+              </Text>
 
               <TouchableOpacity
                 style={[
                   styles.reportReasonButton,
+                  { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' },
                   reportReason === 'Fake account' && styles.reportReasonButtonSelected
                 ]}
                 onPress={() => setReportReason('Fake account')}
               >
                 <Text style={[
                   styles.reportReasonText,
+                  { color: isDarkMode ? '#E0E0E0' : '#333' },
                   reportReason === 'Fake account' && styles.reportReasonTextSelected
                 ]}>
                   Fake account
@@ -1667,12 +1700,14 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 style={[
                   styles.reportReasonButton,
+                  { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' },
                   reportReason === 'Impersonating' && styles.reportReasonButtonSelected
                 ]}
                 onPress={() => setReportReason('Impersonating')}
               >
                 <Text style={[
                   styles.reportReasonText,
+                  { color: isDarkMode ? '#E0E0E0' : '#333' },
                   reportReason === 'Impersonating' && styles.reportReasonTextSelected
                 ]}>
                   Impersonating
@@ -1682,12 +1717,14 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 style={[
                   styles.reportReasonButton,
+                  { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' },
                   reportReason === 'Inappropriate posts' && styles.reportReasonButtonSelected
                 ]}
                 onPress={() => setReportReason('Inappropriate posts')}
               >
                 <Text style={[
                   styles.reportReasonText,
+                  { color: isDarkMode ? '#E0E0E0' : '#333' },
                   reportReason === 'Inappropriate posts' && styles.reportReasonTextSelected
                 ]}>
                   Inappropriate posts
@@ -1697,23 +1734,33 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 style={[
                   styles.reportReasonButton,
+                  { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' },
                   reportReason === 'Other' && styles.reportReasonButtonSelected
                 ]}
                 onPress={() => setReportReason('Other')}
               >
                 <Text style={[
                   styles.reportReasonText,
+                  { color: isDarkMode ? '#E0E0E0' : '#333' },
                   reportReason === 'Other' && styles.reportReasonTextSelected
                 ]}>
                   Other
                 </Text>
               </TouchableOpacity>
 
-              <Text style={[styles.reportLabel, { marginTop: 20 }]}>Add more details:</Text>
+              <Text style={[styles.reportLabel, { marginTop: 20, color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                Add more details:
+              </Text>
               <TextInput
-                style={styles.reportDetailsInput}
+                style={[
+                  styles.reportDetailsInput,
+                  {
+                    backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5',
+                    color: isDarkMode ? '#FFFFFF' : '#333'
+                  }
+                ]}
                 placeholder="Optional: Provide additional context..."
-                placeholderTextColor="#999"
+                placeholderTextColor={isDarkMode ? '#666' : '#999'}
                 value={reportDetails}
                 onChangeText={setReportDetails}
                 multiline
@@ -1744,23 +1791,39 @@ export default function ProfileScreen() {
         onRequestClose={() => setShowEditDisplayNameModal(false)}
       >
         <View style={styles.reportModalOverlay}>
-          <View style={styles.reportModalContent}>
+          <View style={[
+            styles.reportModalContent,
+            { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }
+          ]}>
             <View style={styles.reportModalHeader}>
-              <Text style={styles.reportModalTitle}>Edit Display Name</Text>
+              <Text style={[styles.reportModalTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                Edit Display Name
+              </Text>
               <TouchableOpacity
                 style={styles.reportModalClose}
                 onPress={() => setShowEditDisplayNameModal(false)}
               >
-                <Text style={styles.reportModalCloseText}>✕</Text>
+                <Text style={[styles.reportModalCloseText, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                  ✕
+                </Text>
               </TouchableOpacity>
             </View>
 
             <View style={{ paddingVertical: 20 }}>
-              <Text style={styles.reportLabel}>Enter your display name:</Text>
+              <Text style={[styles.reportLabel, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                Enter your display name:
+              </Text>
               <TextInput
-                style={[styles.reportDetailsInput, { minHeight: 50 }]}
+                style={[
+                  styles.reportDetailsInput,
+                  {
+                    minHeight: 50,
+                    backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5',
+                    color: isDarkMode ? '#FFFFFF' : '#333'
+                  }
+                ]}
                 placeholder="Display name"
-                placeholderTextColor="#999"
+                placeholderTextColor={isDarkMode ? '#666' : '#999'}
                 value={newDisplayName}
                 onChangeText={setNewDisplayName}
                 autoFocus
@@ -1793,9 +1856,14 @@ export default function ProfileScreen() {
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             style={{ width: '85%' }}
           >
-            <View style={styles.reportModalContent}>
+            <View style={[
+              styles.reportModalContent,
+              { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }
+            ]}>
             <View style={styles.reportModalHeader}>
-              <Text style={styles.reportModalTitle}>Add Category</Text>
+              <Text style={[styles.reportModalTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                Add Category
+              </Text>
               <TouchableOpacity
                 style={styles.reportModalClose}
                 onPress={() => {
@@ -1805,22 +1873,36 @@ export default function ProfileScreen() {
                   setNewCategoryColor('#2DD4BF');
                 }}
               >
-                <Text style={styles.reportModalCloseText}>✕</Text>
+                <Text style={[styles.reportModalCloseText, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                  ✕
+                </Text>
               </TouchableOpacity>
             </View>
 
             <ScrollView style={styles.reportModalBody}>
-              <Text style={styles.reportLabel}>Category Name:</Text>
+              <Text style={[styles.reportLabel, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                Category Name:
+              </Text>
               <TextInput
-                style={[styles.reportDetailsInput, { minHeight: 50, marginBottom: 16 }]}
+                style={[
+                  styles.reportDetailsInput,
+                  {
+                    minHeight: 50,
+                    marginBottom: 16,
+                    backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5',
+                    color: isDarkMode ? '#FFFFFF' : '#333'
+                  }
+                ]}
                 placeholder="Enter category name"
-                placeholderTextColor="#999"
+                placeholderTextColor={isDarkMode ? '#666' : '#999'}
                 value={newCategoryName}
                 onChangeText={setNewCategoryName}
                 autoFocus
               />
 
-              <Text style={styles.reportLabel}>Color:</Text>
+              <Text style={[styles.reportLabel, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                Color:
+              </Text>
               <View style={styles.colorPickerContainer}>
                 {['#2DD4BF', '#FF6B9D', '#FFA06B', '#9B59B6', '#3498DB', '#E74C3C', '#F1C40F', '#2ECC71', '#FF5722', '#795548', '#607D8B', '#00BCD4', '#009688', '#4CAF50', '#8BC34A', '#CDDC39', '#FFEB3B', '#FFC107', '#FF9800', '#E91E63', '#673AB7', '#3F51B5', '#2196F3', '#03A9F4'].map((color) => (
                   <TouchableOpacity
@@ -1838,12 +1920,20 @@ export default function ProfileScreen() {
                 ))}
               </View>
 
-              <Text style={[styles.reportLabel, { marginTop: 16 }]}>Or enter a custom color:</Text>
+              <Text style={[styles.reportLabel, { marginTop: 16, color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                Or enter a custom color:
+              </Text>
               <View style={styles.customColorContainer}>
                 <TextInput
-                  style={styles.customColorInput}
+                  style={[
+                    styles.customColorInput,
+                    {
+                      backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5',
+                      color: isDarkMode ? '#FFFFFF' : '#333'
+                    }
+                  ]}
                   placeholder="#RRGGBB"
-                  placeholderTextColor="#999"
+                  placeholderTextColor={isDarkMode ? '#666' : '#999'}
                   value={customHexInput}
                   onChangeText={handleCustomHexInput}
                   maxLength={7}
@@ -1876,9 +1966,17 @@ export default function ProfileScreen() {
         onRequestClose={() => setShowDeleteCategoryModal(false)}
       >
         <View style={styles.reportModalOverlay}>
-          <View style={[styles.reportModalContent, { maxHeight: '40%' }]}>
+          <View style={[
+            styles.reportModalContent,
+            {
+              maxHeight: '40%',
+              backgroundColor: isDarkMode ? '#2A2A2A' : '#fff'
+            }
+          ]}>
             <View style={styles.reportModalHeader}>
-              <Text style={styles.reportModalTitle}>Delete Category</Text>
+              <Text style={[styles.reportModalTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                Delete Category
+              </Text>
               <TouchableOpacity
                 style={styles.reportModalClose}
                 onPress={() => {
@@ -1886,15 +1984,17 @@ export default function ProfileScreen() {
                   setCategoryToDelete(null);
                 }}
               >
-                <Text style={styles.reportModalCloseText}>✕</Text>
+                <Text style={[styles.reportModalCloseText, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                  ✕
+                </Text>
               </TouchableOpacity>
             </View>
 
             <View style={{ paddingVertical: 20 }}>
-              <Text style={styles.deleteConfirmText}>
+              <Text style={[styles.deleteConfirmText, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
                 Are you sure you want to delete "{categoryToDelete?.name}"?
               </Text>
-              <Text style={styles.deleteWarningText}>
+              <Text style={[styles.deleteWarningText, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
                 All blips in this category will be moved to General.
               </Text>
             </View>

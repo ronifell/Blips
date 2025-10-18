@@ -10,6 +10,7 @@ import { getNearbyBlips, getSavedBlips } from '../lib/services/blips';
 import { BlipWithDistance } from '../lib/types/database';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
+import { useDarkMode } from '../lib/contexts/DarkModeContext';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNotificationListener } from '../lib/hooks/useNotificationListener';
 import NotificationBanner from '../components/NotificationBanner';
@@ -497,17 +498,11 @@ export default function MapScreen() {
   // New state for Figma-based UI
   const [selectedFilter, setSelectedFilter] = useState<FilterType>('public');
   const [currentNavTab, setCurrentNavTab] = useState<NavTab>('home');
-  const [mapStyle, setMapStyle] = useState<MapStyleType>('auto');
   const [showMapStyleIndicator, setShowMapStyleIndicator] = useState(false);
   const mapStyleIndicatorTimeout = useRef<NodeJS.Timeout | null>(null);
 
-  // Determine if UI should be in dark mode
-  const isUIDarkMode = useMemo(() => {
-    if (mapStyle === 'auto') {
-      return !isDaytime(); // Dark mode at night
-    }
-    return mapStyle === 'dark' || mapStyle === 'custom' || mapStyle === 'retro';
-  }, [mapStyle]);
+  // Use shared dark mode context
+  const { mapStyle, setMapStyle, isDarkMode: isUIDarkMode } = useDarkMode();
 
   // Get custom map style based on selection
   const getMapStyle = () => {
@@ -671,28 +666,6 @@ export default function MapScreen() {
   useEffect(() => {
     logger.log('🔐 [MapScreen] User changed:', user?.id || 'null');
   }, [user]);
-
-  // Auto mode: Check time periodically to update map style
-  useEffect(() => {
-    if (mapStyle !== 'auto') {
-      return;
-    }
-
-    let lastIsDaytime = isDaytime();
-
-    // Set up interval to check every minute
-    const interval = setInterval(() => {
-      const currentIsDaytime = isDaytime();
-      if (currentIsDaytime !== lastIsDaytime) {
-        lastIsDaytime = currentIsDaytime;
-        logger.log(`🎨 Auto mode: Switched to ${currentIsDaytime ? 'day' : 'night'} mode`);
-        // Force a re-render by setting the map region slightly
-        setMapRegion(prev => ({ ...prev }));
-      }
-    }, 60000); // Check every minute
-
-    return () => clearInterval(interval);
-  }, [mapStyle]);
 
   useEffect(() => {
     let locationSubscription: Location.LocationSubscription | null = null;

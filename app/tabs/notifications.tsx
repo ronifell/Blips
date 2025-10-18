@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
+import { useDarkMode } from '../../lib/contexts/DarkModeContext';
 import { logger } from '@/lib/utils/logger';
 import { EmptyState } from '@/components/EmptyState';
 
@@ -41,6 +42,7 @@ interface Notification {
 export default function NotificationsScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const { isDarkMode } = useDarkMode();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [friendRequestCount, setFriendRequestCount] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -397,7 +399,13 @@ export default function NotificationsScreen() {
 
   const renderNotification = ({ item }: { item: Notification }) => (
     <TouchableOpacity
-      style={styles.notificationItem}
+      style={[
+        styles.notificationItem,
+        {
+          backgroundColor: isDarkMode ? '#2A2A2A' : '#fff',
+          borderBottomColor: isDarkMode ? '#3A3A3A' : '#F0F0F0'
+        }
+      ]}
       onPress={() => {
         if (item.type === 'owner_engaged' && item.blip_id && item.comment_id) {
           // Navigate to blip with remote access params
@@ -450,16 +458,20 @@ export default function NotificationsScreen() {
 
         <View style={styles.notificationTextContainer}>
           <View style={styles.notificationTextRow}>
-            <Text style={styles.notificationText}>
-              <Text style={styles.username}>{item.user?.username}</Text>
+            <Text style={[styles.notificationText, { color: isDarkMode ? '#E0E0E0' : '#333' }]}>
+              <Text style={[styles.username, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                {item.user?.username}
+              </Text>
               {item.user?.is_verified && ' '}
             </Text>
             {item.user?.is_verified && (
               <Ionicons name="checkmark-circle" size={14} color="#1DA1F2" style={styles.verifiedIcon} />
             )}
-            <Text style={styles.notificationText}>
+            <Text style={[styles.notificationText, { color: isDarkMode ? '#E0E0E0' : '#333' }]}>
               {' '}{getNotificationText(item)}{' '}
-              <Text style={styles.timeAgo}>{getTimeAgo(item.created_at)}</Text>
+              <Text style={[styles.timeAgo, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>
+                {getTimeAgo(item.created_at)}
+              </Text>
             </Text>
           </View>
         </View>
@@ -475,13 +487,13 @@ export default function NotificationsScreen() {
   );
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backIcon}>←</Text>
+          <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Notification</Text>
+        <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Notification</Text>
         <View style={styles.placeholder} />
       </View>
 
@@ -499,7 +511,10 @@ export default function NotificationsScreen() {
       >
         {/* Friend Requests Section */}
         <TouchableOpacity
-          style={styles.friendRequestsCard}
+          style={[
+            styles.friendRequestsCard,
+            { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }
+          ]}
           onPress={() => router.push('/friend-requests')}
         >
           <View style={styles.friendRequestsLeft}>
@@ -512,22 +527,26 @@ export default function NotificationsScreen() {
               )}
             </View>
             <View>
-              <Text style={styles.friendRequestsTitle}>Friend Requests</Text>
-              <Text style={styles.friendRequestsSubtitle}>
+              <Text style={[styles.friendRequestsTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                Friend Requests
+              </Text>
+              <Text style={[styles.friendRequestsSubtitle, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>
                 Accept or ignore following requests
               </Text>
             </View>
           </View>
-          <Text style={styles.chevron}>›</Text>
+          <Text style={[styles.chevron, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>›</Text>
         </TouchableOpacity>
 
         {/* Notifications List */}
-        <Text style={styles.sectionTitle}>NOTIFICATIONS</Text>
+        <Text style={[styles.sectionTitle, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>NOTIFICATIONS</Text>
 
         {isLoading && !refreshing ? (
           <View style={styles.loadingContainer}>
             <ActivityIndicator size="large" color="#FF6B9D" />
-            <Text style={styles.loadingText}>Loading notifications...</Text>
+            <Text style={[styles.loadingText, { color: isDarkMode ? '#E0E0E0' : '#666' }]}>
+              Loading notifications...
+            </Text>
           </View>
         ) : loadError ? (
           <EmptyState

@@ -14,6 +14,7 @@ import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useAuth } from '../../lib/contexts/AuthContext';
+import { useDarkMode } from '../../lib/contexts/DarkModeContext';
 import {
   getUserConversations,
   acceptMessageRequest,
@@ -33,6 +34,7 @@ type TabType = 'messages' | 'requests';
 export default function MessagesScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const { isDarkMode } = useDarkMode();
   const [activeTab, setActiveTab] = useState<TabType>('messages');
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [requests, setRequests] = useState<Conversation[]>([]);
@@ -178,7 +180,13 @@ export default function MessagesScreen() {
 
     return (
       <TouchableOpacity
-        style={styles.conversationItem}
+        style={[
+          styles.conversationItem,
+          {
+            backgroundColor: isDarkMode ? '#2A2A2A' : '#fff',
+            borderBottomColor: isDarkMode ? '#3A3A3A' : '#F0F0F0'
+          }
+        ]}
         onPress={() =>
           router.push({
             pathname: '/messages/conversation',
@@ -207,21 +215,29 @@ export default function MessagesScreen() {
           <View style={styles.conversationContent}>
             <View style={styles.conversationHeader}>
               <View style={styles.usernameContainer}>
-                <Text style={[styles.username, isUnread && styles.unreadUsername]}>
+                <Text style={[
+                  styles.username,
+                  { color: isDarkMode ? '#FFFFFF' : '#333' },
+                  isUnread && styles.unreadUsername
+                ]}>
                   {item.other_user?.username}
                 </Text>
                 {item.other_user?.is_verified && (
                   <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" />
                 )}
               </View>
-              <Text style={styles.timeAgo}>
+              <Text style={[styles.timeAgo, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>
                 {item.last_message_at ? getTimeAgo(item.last_message_at) : ''}
               </Text>
             </View>
 
             <View style={styles.messagePreview}>
               <Text
-                style={[styles.messageText, isUnread && styles.unreadMessageText]}
+                style={[
+                  styles.messageText,
+                  { color: isDarkMode ? '#A0A0A0' : '#666' },
+                  isUnread && { color: isDarkMode ? '#FFFFFF' : '#333', fontWeight: '600' }
+                ]}
                 numberOfLines={1}
               >
                 {isFromUser ? 'You: ' : ''}
@@ -239,7 +255,13 @@ export default function MessagesScreen() {
   };
 
   const renderRequest = ({ item }: { item: Conversation }) => (
-    <View style={styles.requestItem}>
+    <View style={[
+      styles.requestItem,
+      {
+        backgroundColor: isDarkMode ? '#2A2A2A' : '#fff',
+        borderBottomColor: isDarkMode ? '#3A3A3A' : '#F0F0F0'
+      }
+    ]}>
       <View style={styles.requestHeader}>
         <View style={styles.avatar}>
           {item.other_user?.avatar_url ? (
@@ -256,12 +278,14 @@ export default function MessagesScreen() {
 
         <View style={styles.requestContent}>
           <View style={styles.usernameContainer}>
-            <Text style={styles.username}>{item.other_user?.username}</Text>
+            <Text style={[styles.username, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+              {item.other_user?.username}
+            </Text>
             {item.other_user?.is_verified && (
               <Ionicons name="checkmark-circle" size={16} color="#1DA1F2" />
             )}
           </View>
-          <Text style={styles.messageText} numberOfLines={2}>
+          <Text style={[styles.messageText, { color: isDarkMode ? '#A0A0A0' : '#666' }]} numberOfLines={2}>
             {item.last_message?.content || 'Sent you a message'}
           </Text>
         </View>
@@ -275,10 +299,14 @@ export default function MessagesScreen() {
           <Text style={styles.acceptButtonText}>Accept</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.requestButton, styles.declineButton]}
+          style={[
+            styles.requestButton,
+            styles.declineButton,
+            { backgroundColor: isDarkMode ? '#3A3A3A' : '#F0F0F0' }
+          ]}
           onPress={() => handleDeclineRequest(item.id)}
         >
-          <Text style={styles.declineButtonText}>Decline</Text>
+          <Text style={[styles.declineButtonText, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>Decline</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -287,24 +315,34 @@ export default function MessagesScreen() {
   const displayList = activeTab === 'messages' ? conversations : requests;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backIcon}>←</Text>
+          <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Messages</Text>
+        <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Messages</Text>
         <View style={styles.placeholder} />
       </View>
 
       {/* Tabs */}
-      <View style={styles.tabsContainer}>
+      <View style={[
+        styles.tabsContainer,
+        {
+          backgroundColor: isDarkMode ? '#2A2A2A' : '#fff',
+          borderBottomColor: isDarkMode ? '#3A3A3A' : '#E0E0E0'
+        }
+      ]}>
         <TouchableOpacity
           style={[styles.tab, activeTab === 'messages' && styles.activeTab]}
           onPress={() => setActiveTab('messages')}
         >
           <Text
-            style={[styles.tabText, activeTab === 'messages' && styles.activeTabText]}
+            style={[
+              styles.tabText,
+              { color: isDarkMode ? '#A0A0A0' : '#999' },
+              activeTab === 'messages' && styles.activeTabText
+            ]}
           >
             Messages
           </Text>
@@ -320,7 +358,11 @@ export default function MessagesScreen() {
           onPress={() => setActiveTab('requests')}
         >
           <Text
-            style={[styles.tabText, activeTab === 'requests' && styles.activeTabText]}
+            style={[
+              styles.tabText,
+              { color: isDarkMode ? '#A0A0A0' : '#999' },
+              activeTab === 'requests' && styles.activeTabText
+            ]}
           >
             Requests
           </Text>
@@ -336,7 +378,9 @@ export default function MessagesScreen() {
       {isLoading && !refreshing ? (
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#FF6B9D" />
-          <Text style={styles.loadingText}>Loading messages...</Text>
+          <Text style={[styles.loadingText, { color: isDarkMode ? '#E0E0E0' : '#666' }]}>
+            Loading messages...
+          </Text>
         </View>
       ) : (
         <FlatList

@@ -12,6 +12,7 @@ import {
 import { useRouter } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
+import { useDarkMode } from '../lib/contexts/DarkModeContext';
 import { logger } from '@/lib/utils/logger';
 
 interface UserResult {
@@ -26,6 +27,7 @@ interface UserResult {
 export default function PeopleSearchScreen() {
   const router = useRouter();
   const { user } = useAuth();
+  const { isDarkMode } = useDarkMode();
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<UserResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -81,7 +83,13 @@ export default function PeopleSearchScreen() {
 
   const renderUserItem = ({ item }: { item: UserResult }) => (
     <TouchableOpacity
-      style={styles.userItem}
+      style={[
+        styles.userItem,
+        {
+          backgroundColor: isDarkMode ? '#2A2A2A' : '#fff',
+          borderBottomColor: isDarkMode ? '#3A3A3A' : '#F0F0F0'
+        }
+      ]}
       onPress={() =>
         router.push({
           pathname: '/profile/[userId]',
@@ -100,41 +108,49 @@ export default function PeopleSearchScreen() {
       </View>
       <View style={styles.userInfo}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Text style={styles.displayName}>{item.display_name || item.username}</Text>
+          <Text style={[styles.displayName, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+            {item.display_name || item.username}
+          </Text>
           {item.is_verified && (
             <View style={{ width: 18, height: 18, borderRadius: 9, backgroundColor: '#1DA1F2', justifyContent: 'center', alignItems: 'center' }}>
               <Text style={{ color: '#fff', fontSize: 12, fontWeight: 'bold' }}>✓</Text>
             </View>
           )}
         </View>
-        <Text style={styles.username}>@{item.username}</Text>
-        {item.bio && <Text style={styles.bio} numberOfLines={1}>{item.bio}</Text>}
+        <Text style={[styles.username, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>
+          @{item.username}
+        </Text>
+        {item.bio && (
+          <Text style={[styles.bio, { color: isDarkMode ? '#A0A0A0' : '#666' }]} numberOfLines={1}>
+            {item.bio}
+          </Text>
+        )}
       </View>
-      <Text style={styles.chevron}>›</Text>
+      <Text style={[styles.chevron, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>›</Text>
     </TouchableOpacity>
   );
 
   const displayUsers = searchQuery.trim().length > 0 ? searchResults : suggestedUsers;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Text style={styles.backIcon}>←</Text>
+          <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Search People</Text>
+        <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Search People</Text>
         <View style={styles.placeholder} />
       </View>
 
       {/* Search Bar */}
-      <View style={styles.searchContainer}>
-        <View style={styles.searchBar}>
+      <View style={[styles.searchContainer, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+        <View style={[styles.searchBar, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F0F0F0' }]}>
           <Text style={styles.searchIcon}>🔍</Text>
           <TextInput
-            style={styles.searchInput}
+            style={[styles.searchInput, { color: isDarkMode ? '#FFFFFF' : '#333' }]}
             placeholder="Search by name or username"
-            placeholderTextColor="#999"
+            placeholderTextColor={isDarkMode ? '#666' : '#999'}
             value={searchQuery}
             onChangeText={setSearchQuery}
             autoCapitalize="none"
@@ -143,7 +159,7 @@ export default function PeopleSearchScreen() {
           />
           {searchQuery.length > 0 && (
             <TouchableOpacity onPress={() => setSearchQuery('')}>
-              <Text style={styles.clearIcon}>✕</Text>
+              <Text style={[styles.clearIcon, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>✕</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -152,13 +168,13 @@ export default function PeopleSearchScreen() {
       {/* Results/Suggestions */}
       <View style={styles.content}>
         {searchQuery.trim().length === 0 && (
-          <Text style={styles.sectionTitle}>SUGGESTED PEOPLE</Text>
+          <Text style={[styles.sectionTitle, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>SUGGESTED PEOPLE</Text>
         )}
 
         {isSearching ? (
           <ActivityIndicator style={styles.loader} size="large" color="#FF6B9D" />
         ) : displayUsers.length === 0 ? (
-          <Text style={styles.emptyText}>
+          <Text style={[styles.emptyText, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>
             {searchQuery.trim().length > 0 ? 'No users found' : 'No suggestions available'}
           </Text>
         ) : (
