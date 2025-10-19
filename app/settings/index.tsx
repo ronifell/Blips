@@ -131,6 +131,10 @@ export default function SettingsScreen() {
                 return;
               }
 
+              // Sign out to clear the session before showing success message
+              logger.log('Account deleted successfully, signing out...');
+              await supabase.auth.signOut();
+
               // Account deleted successfully - redirect to login
               Alert.alert(
                 'Account Deleted',

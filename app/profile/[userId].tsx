@@ -906,11 +906,19 @@ export default function ProfileScreen() {
               text: 'Block',
               style: 'destructive',
               onPress: async () => {
-                await blockUser(userId);
-                setIsBlocked(true);
-                // Reload profile to update relationship status (will show unfollowed/unfriended)
-                await loadProfileData();
-                Alert.alert('Blocked', `You have blocked @${profile?.username}. They can no longer see your content. You can unblock them anytime from their profile.`);
+                try {
+                  await blockUser(userId);
+                  setIsBlocked(true);
+                  // Navigate away IMMEDIATELY since we can no longer see blocked users due to RLS
+                  router.back();
+                  // Show success message after navigating away
+                  setTimeout(() => {
+                    Alert.alert('Blocked', `You have blocked @${profile?.username}. They can no longer see your content.`);
+                  }, 100);
+                } catch (error: any) {
+                  logger.error('Error blocking user:', error);
+                  Alert.alert('Error', error.message || 'Failed to block user. Please try again.');
+                }
               },
             },
           ]

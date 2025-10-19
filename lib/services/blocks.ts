@@ -83,23 +83,32 @@ export async function blockUser(blockedUserId: string): Promise<boolean> {
     }
 
     // 1. Create the block
-    const { error: blockError } = await supabase
+    const { data: insertData, error: blockError } = await supabase
       .from('blocks')
       .insert([
         {
           blocker_id: user.id,
           blocked_id: blockedUserId,
         },
-      ]);
+      ])
+      .select();
 
     if (blockError) {
       logger.error('Error blocking user:', blockError);
       throw blockError;
     }
 
+    // Verify the block was actually created (RLS can silently fail)
+    if (!insertData || insertData.length === 0) {
+      logger.error('Block insert appeared to succeed but no row was returned');
+      throw new Error('Failed to create block - please check permissions');
+    }
+
+    logger.log('Block created successfully:', insertData[0]);
+
     // 2. Remove follows in both directions
     const { error: followError } = await supabase
-      .from('follows')
+      .from('followers')
       .delete()
       .or(`and(follower_id.eq.${user.id},following_id.eq.${blockedUserId}),and(follower_id.eq.${blockedUserId},following_id.eq.${user.id})`);
 

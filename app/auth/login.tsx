@@ -353,7 +353,7 @@ export default function LoginScreen() {
                 <Text style={styles.rememberMeText}>Remember me</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity>
+              <TouchableOpacity onPress={() => router.push('/auth/forgot-password')}>
                 <Text style={styles.forgotPassword}>Forget Password ?</Text>
               </TouchableOpacity>
             </View>

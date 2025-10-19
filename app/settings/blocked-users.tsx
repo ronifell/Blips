@@ -41,26 +41,31 @@ export default function BlockedUsersScreen() {
 
     setIsLoading(true);
     try {
-      // Get blocked user IDs
-      const blockedIds = await getBlockedUserIds();
-
-      if (blockedIds.size === 0) {
-        setBlockedUsers([]);
-        setIsLoading(false);
-        return;
-      }
-
-      // Fetch user details for blocked users
+      // Fetch blocked users by joining blocks with users table
+      // This bypasses the users RLS policy by querying from blocks table
       const { data, error } = await supabase
-        .from('users')
-        .select('id, username, display_name, avatar_url, is_verified')
-        .in('id', Array.from(blockedIds));
+        .from('blocks')
+        .select(`
+          blocked_id,
+          users!blocks_blocked_id_fkey (
+            id,
+            username,
+            display_name,
+            avatar_url,
+            is_verified
+          )
+        `)
+        .eq('blocker_id', user.id);
 
       if (error) {
         logger.error('Error fetching blocked users:', error);
         Alert.alert('Error', 'Failed to load blocked users');
       } else {
-        setBlockedUsers(data || []);
+        // Transform the data to match the BlockedUser interface
+        const blockedUsersList = (data || [])
+          .map(block => block.users)
+          .filter(u => u !== null) as BlockedUser[];
+        setBlockedUsers(blockedUsersList);
       }
     } catch (error) {
       logger.error('Error in loadBlockedUsers:', error);
