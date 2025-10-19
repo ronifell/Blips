@@ -163,18 +163,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setSession(initialSession);
         setUser(initialSession?.user ?? null);
         setIsReady(true);
+        setIsLoading(false); // Set loading to false immediately - don't block UI
 
-        // Step 3: If we have a session, validate it
+        // Step 3: If we have a session, validate it in background (non-blocking)
         if (initialSession) {
-          logger.log('🔐 [AuthContext] Validating stored session...');
-          await refreshSession();
+          logger.log('🔐 [AuthContext] Validating stored session in background...');
+          // Don't await - let session refresh happen in background
+          refreshSession().catch((error) => {
+            logger.warn('⚠️ [AuthContext] Background session validation failed, continuing with existing session:', error.message);
+            // App will continue to work with existing session
+          });
         }
 
-        // Step 4: Mark as ready AFTER validation
-        if (isMountedRef.current) {
-          setIsLoading(false);
-          logger.log('🔐 [AuthContext] Auth initialization complete');
-        }
+        logger.log('🔐 [AuthContext] Auth initialization complete (session refresh in background)');
       } catch (error) {
         logger.error('❌ [AuthContext] Fatal error during auth initialization:', error);
         if (isMountedRef.current) {

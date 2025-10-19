@@ -12,6 +12,7 @@ import {
   Image,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import * as Linking from 'expo-linking';
 import { supabase } from '../../lib/supabase';
 import { LinearGradient } from 'expo-linear-gradient';
 import { logger } from '@/lib/utils/logger';
@@ -32,19 +33,37 @@ export default function ResetPasswordScreen() {
     // Log screen loaded and handle token exchange from URL
     logger.log('🔐 [Reset Password] Screen loaded with params:', params);
 
-    // If we have an access_token in the URL, exchange it for a session
+    // Parse tokens from either query params or hash fragments (Supabase uses hash)
     const handleTokenExchange = async () => {
-      const accessToken = params.access_token as string;
-      const refreshToken = params.refresh_token as string;
+      let accessToken = params.access_token as string;
+      let refreshToken = params.refresh_token as string;
+
+      // If no access token in query params, try parsing from hash fragment
+      if (!accessToken) {
+        try {
+          const url = await Linking.getInitialURL();
+          logger.log('🔐 [Reset Password] Initial URL:', url);
+
+          if (url && url.includes('#')) {
+            const hashPart = url.split('#')[1];
+            const hashParams = new URLSearchParams(hashPart);
+            accessToken = hashParams.get('access_token') || '';
+            refreshToken = hashParams.get('refresh_token') || '';
+            logger.log('🔐 [Reset Password] Parsed tokens from hash fragment');
+          }
+        } catch (error) {
+          logger.error('🔐 [Reset Password] Error parsing URL:', error);
+        }
+      }
 
       if (!accessToken) {
-        logger.error('🔐 [Reset Password] No access token found in URL');
+        logger.error('🔐 [Reset Password] No access token found in URL (checked both query params and hash)');
         setSessionError('Invalid reset link. Please request a new password reset.');
         setIsEstablishingSession(false);
         return;
       }
 
-      logger.log('🔐 [Reset Password] Found access token in URL, exchanging for session...');
+      logger.log('🔐 [Reset Password] Found access token, exchanging for session...');
       try {
         const { data, error } = await supabase.auth.setSession({
           access_token: accessToken,
