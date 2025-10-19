@@ -144,7 +144,6 @@ export default function LoginScreen() {
         email: email.trim(),
         password: password,
         options: {
-          emailRedirectTo: 'blipss://auth/confirm',
           data: {
             username: username.trim(),
           }
