@@ -111,9 +111,41 @@ export default function SettingsScreen() {
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: () => {
-            // TODO: Implement account deletion
-            Alert.alert('Coming Soon', 'Account deletion will be available in a future update.');
+          onPress: async () => {
+            if (!user) return;
+
+            try {
+              // Call the delete_user_completely function
+              const { data, error } = await supabase.rpc('delete_user_completely', {
+                user_id_to_delete: user.id,
+              });
+
+              if (error) {
+                logger.error('Error deleting account:', error);
+                Alert.alert('Error', 'Failed to delete account: ' + error.message);
+                return;
+              }
+
+              if (!data) {
+                Alert.alert('Error', 'Failed to delete account. Please contact support.');
+                return;
+              }
+
+              // Account deleted successfully - redirect to login
+              Alert.alert(
+                'Account Deleted',
+                'Your account has been permanently deleted.',
+                [
+                  {
+                    text: 'OK',
+                    onPress: () => router.replace('/auth/login'),
+                  },
+                ]
+              );
+            } catch (error) {
+              logger.error('Unexpected error deleting account:', error);
+              Alert.alert('Error', 'An unexpected error occurred. Please try again.');
+            }
           },
         },
       ]
