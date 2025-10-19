@@ -24,6 +24,9 @@ export default function ResetPasswordScreen() {
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [isEstablishingSession, setIsEstablishingSession] = useState(true);
+  const [sessionReady, setSessionReady] = useState(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
 
   useEffect(() => {
     // Log screen loaded and handle token exchange from URL
@@ -34,22 +37,35 @@ export default function ResetPasswordScreen() {
       const accessToken = params.access_token as string;
       const refreshToken = params.refresh_token as string;
 
-      if (accessToken) {
-        logger.log('🔐 [Reset Password] Found access token in URL, exchanging for session...');
-        try {
-          const { data, error } = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken || '',
-          });
+      if (!accessToken) {
+        logger.error('🔐 [Reset Password] No access token found in URL');
+        setSessionError('Invalid reset link. Please request a new password reset.');
+        setIsEstablishingSession(false);
+        return;
+      }
 
-          if (error) {
-            logger.error('🔐 [Reset Password] Token exchange error:', error);
-          } else {
-            logger.log('🔐 [Reset Password] Session established successfully');
-          }
-        } catch (error) {
-          logger.error('🔐 [Reset Password] Token exchange failed:', error);
+      logger.log('🔐 [Reset Password] Found access token in URL, exchanging for session...');
+      try {
+        const { data, error } = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken || '',
+        });
+
+        if (error) {
+          logger.error('🔐 [Reset Password] Token exchange error:', error);
+          setSessionError('Your reset link has expired or is invalid.');
+          setSessionReady(false);
+        } else {
+          logger.log('🔐 [Reset Password] Session established successfully');
+          setSessionReady(true);
+          setSessionError(null);
         }
+      } catch (error) {
+        logger.error('🔐 [Reset Password] Token exchange failed:', error);
+        setSessionError('Failed to verify reset link. Please try again.');
+        setSessionReady(false);
+      } finally {
+        setIsEstablishingSession(false);
       }
     };
 
@@ -74,21 +90,7 @@ export default function ResetPasswordScreen() {
 
     setIsLoading(true);
     try {
-      // First check if we have an active session from the recovery token
-      logger.log('🔐 [Reset Password] Checking for active session...');
-      const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-
-      if (sessionError || !session) {
-        logger.error('🔐 [Reset Password] No active session found:', sessionError);
-        Alert.alert(
-          'Session Expired',
-          'Your password reset link has expired or is invalid. Please request a new one from the login screen.',
-          [{ text: 'OK', onPress: () => router.replace('/auth/login') }]
-        );
-        return;
-      }
-
-      logger.log('🔐 [Reset Password] Session found, updating password...');
+      logger.log('🔐 [Reset Password] Updating password...');
 
       const { error } = await supabase.auth.updateUser({
         password: newPassword,
@@ -96,17 +98,7 @@ export default function ResetPasswordScreen() {
 
       if (error) {
         logger.error('🔐 [Reset Password] Error:', error);
-
-        // Check if it's an expired token error
-        if (error.message.includes('expired') || error.message.includes('invalid')) {
-          Alert.alert(
-            'Link Expired',
-            'Your password reset link has expired. Please request a new one from the login screen.',
-            [{ text: 'OK', onPress: () => router.replace('/auth/login') }]
-          );
-        } else {
-          Alert.alert('Error', error.message);
-        }
+        Alert.alert('Error', error.message);
         return;
       }
 
@@ -129,6 +121,49 @@ export default function ResetPasswordScreen() {
       setIsLoading(false);
     }
   };
+
+  // Show loading screen while establishing session
+  if (isEstablishingSession) {
+    return (
+      <View style={[styles.container, styles.centerContent]}>
+        <Image
+          source={require('../../assets/logo.png')}
+          style={styles.logo}
+          resizeMode="contain"
+        />
+        <ActivityIndicator size="large" color="#FF6B9D" />
+        <Text style={styles.loadingText}>Verifying reset link...</Text>
+      </View>
+    );
+  }
+
+  // Show error screen if session failed
+  if (sessionError) {
+    return (
+      <View style={[styles.container, styles.centerContent]}>
+        <Image
+          source={require('../../assets/logo.png')}
+          style={styles.logo}
+          resizeMode="contain"
+        />
+        <Text style={styles.errorTitle}>Link Invalid or Expired</Text>
+        <Text style={styles.errorText}>{sessionError}</Text>
+        <TouchableOpacity
+          onPress={() => router.replace('/auth/login')}
+          style={styles.gradientButtonWrapper}
+        >
+          <LinearGradient
+            colors={['#FF6B9D', '#FFA06B']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={styles.gradientButton}
+          >
+            <Text style={styles.gradientButtonText}>Back to Login</Text>
+          </LinearGradient>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   return (
     <KeyboardAvoidingView
@@ -233,11 +268,36 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
   },
+  centerContent: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
   content: {
     flex: 1,
     paddingHorizontal: 24,
     paddingTop: 60,
     paddingBottom: 40,
+  },
+  loadingText: {
+    marginTop: 16,
+    fontSize: 16,
+    color: '#777',
+  },
+  errorTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#333',
+    marginTop: 24,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  errorText: {
+    fontSize: 16,
+    color: '#777',
+    marginBottom: 32,
+    textAlign: 'center',
+    lineHeight: 22,
   },
   logo: {
     width: 300,
