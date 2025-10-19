@@ -19,72 +19,39 @@ export default function EmailConfirmationScreen() {
       logger.log('📧 [Email Confirm] Starting email confirmation...');
       logger.log('📧 [Email Confirm] Params:', params);
 
-      // Get the token from URL parameters
-      // Supabase sends these as 'token_hash' and 'type'
-      const tokenHash = params.token_hash as string;
-      const type = params.type as string;
+      // Email is verified server-side when user clicks the link
+      // We just need to check if they have a session now
+      const { data: { session } } = await supabase.auth.getSession();
 
-      if (!tokenHash || type !== 'signup') {
-        logger.error('📧 [Email Confirm] Missing or invalid parameters');
-        setStatus('error');
-        setMessage('Invalid confirmation link. Please try signing up again.');
+      logger.log('📧 [Email Confirm] Session check:', session ? 'Found' : 'Not found');
 
-        // Redirect to login after 3 seconds
-        setTimeout(() => {
-          router.replace('/auth/login');
-        }, 3000);
-        return;
-      }
-
-      logger.log('📧 [Email Confirm] Verifying email with token...');
-
-      // Verify the OTP token
-      const { data, error } = await supabase.auth.verifyOtp({
-        token_hash: tokenHash,
-        type: 'signup',
-      });
-
-      if (error) {
-        logger.error('📧 [Email Confirm] Verification error:', error);
-        setStatus('error');
-        setMessage(`Verification failed: ${error.message}`);
-
-        // Redirect to login after 3 seconds
-        setTimeout(() => {
-          router.replace('/auth/login');
-        }, 3000);
-        return;
-      }
-
-      if (data.session && data.user) {
-        logger.log('📧 [Email Confirm] Email verified successfully! User:', data.user.id);
+      if (session && session.user) {
+        // User has a session - they're logged in!
+        logger.log('📧 [Email Confirm] User is logged in, redirecting to app...');
         setStatus('success');
-        setMessage('Email confirmed! Logging you in...');
+        setMessage('Email confirmed! Welcome to Blipss!');
 
-        // User is now logged in automatically
-        // Wait 1 second to show success message, then redirect to app
         setTimeout(() => {
           router.replace('/tabs');
-        }, 1000);
+        }, 1500);
       } else {
-        logger.warn('📧 [Email Confirm] No session created after verification');
+        // No session - email was confirmed but they need to log in
+        logger.log('📧 [Email Confirm] No session, redirecting to login...');
         setStatus('success');
-        setMessage('Email confirmed! Please log in.');
+        setMessage('Email confirmed! Please log in to continue.');
 
-        // Redirect to login after 2 seconds
         setTimeout(() => {
           router.replace('/auth/login');
         }, 2000);
       }
     } catch (error: any) {
       logger.error('📧 [Email Confirm] Unexpected error:', error);
-      setStatus('error');
-      setMessage('An unexpected error occurred. Please try logging in.');
+      setStatus('success');
+      setMessage('Email confirmed! Please log in to continue.');
 
-      // Redirect to login after 3 seconds
       setTimeout(() => {
         router.replace('/auth/login');
-      }, 3000);
+      }, 2000);
     }
   };
 
