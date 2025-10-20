@@ -31,64 +31,188 @@ export default function ResetPasswordScreen() {
 
   useEffect(() => {
     // Log screen loaded and handle token exchange from URL
-    logger.log('🔐 [Reset Password] Screen loaded with params:', params);
+    logger.log('🔐 [Reset Password] Screen loaded');
+    logger.log('🔐 [Reset Password] Route params:', JSON.stringify(params));
 
-    // Parse tokens from either query params or hash fragments (Supabase uses hash)
-    const handleTokenExchange = async () => {
+    let isMounted = true;
+    let urlListener: any = null;
+
+    // Helper function to parse tokens from URL
+    const parseTokensFromURL = (url: string | null): { accessToken: string; refreshToken: string } | null => {
+      if (!url) {
+        logger.log('🔐 [Reset Password] No URL provided to parse');
+        return null;
+      }
+
+      logger.log('🔐 [Reset Password] Parsing URL:', url);
+
+      try {
+        let accessToken = '';
+        let refreshToken = '';
+
+        // Check for hash fragment (Supabase format: #access_token=xxx&refresh_token=yyy)
+        if (url.includes('#')) {
+          const hashPart = url.split('#')[1];
+          logger.log('🔐 [Reset Password] Found hash fragment:', hashPart);
+
+          const hashParams = new URLSearchParams(hashPart);
+          accessToken = hashParams.get('access_token') || '';
+          refreshToken = hashParams.get('refresh_token') || '';
+
+          if (accessToken) {
+            logger.log('🔐 [Reset Password] ✅ Successfully parsed tokens from hash fragment');
+            logger.log('🔐 [Reset Password]   Access token (first 20 chars):', accessToken.substring(0, 20) + '...');
+            logger.log('🔐 [Reset Password]   Refresh token (first 20 chars):', refreshToken ? refreshToken.substring(0, 20) + '...' : 'none');
+            return { accessToken, refreshToken };
+          }
+        }
+
+        // Check for query params (alternative format: ?access_token=xxx&refresh_token=yyy)
+        if (url.includes('?')) {
+          const queryPart = url.split('?')[1].split('#')[0]; // Get query params, ignore hash
+          logger.log('🔐 [Reset Password] Found query params:', queryPart);
+
+          const queryParams = new URLSearchParams(queryPart);
+          accessToken = queryParams.get('access_token') || '';
+          refreshToken = queryParams.get('refresh_token') || '';
+
+          if (accessToken) {
+            logger.log('🔐 [Reset Password] ✅ Successfully parsed tokens from query params');
+            logger.log('🔐 [Reset Password]   Access token (first 20 chars):', accessToken.substring(0, 20) + '...');
+            logger.log('🔐 [Reset Password]   Refresh token (first 20 chars):', refreshToken ? refreshToken.substring(0, 20) + '...' : 'none');
+            return { accessToken, refreshToken };
+          }
+        }
+
+        logger.warn('🔐 [Reset Password] ⚠️ No tokens found in URL');
+        return null;
+      } catch (error) {
+        logger.error('🔐 [Reset Password] ❌ Error parsing URL:', error);
+        return null;
+      }
+    };
+
+    // Main token exchange handler
+    const handleTokenExchange = async (url: string | null) => {
+      if (!isMounted) {
+        logger.log('🔐 [Reset Password] Component unmounted, aborting token exchange');
+        return;
+      }
+
+      // Try to get tokens from route params first
       let accessToken = params.access_token as string;
       let refreshToken = params.refresh_token as string;
 
-      // If no access token in query params, try parsing from hash fragment
-      if (!accessToken) {
-        try {
-          const url = await Linking.getInitialURL();
-          logger.log('🔐 [Reset Password] Initial URL:', url);
-
-          if (url && url.includes('#')) {
-            const hashPart = url.split('#')[1];
-            const hashParams = new URLSearchParams(hashPart);
-            accessToken = hashParams.get('access_token') || '';
-            refreshToken = hashParams.get('refresh_token') || '';
-            logger.log('🔐 [Reset Password] Parsed tokens from hash fragment');
-          }
-        } catch (error) {
-          logger.error('🔐 [Reset Password] Error parsing URL:', error);
+      // If not in route params, try parsing from URL
+      if (!accessToken && url) {
+        const tokens = parseTokensFromURL(url);
+        if (tokens) {
+          accessToken = tokens.accessToken;
+          refreshToken = tokens.refreshToken;
         }
       }
 
       if (!accessToken) {
-        logger.error('🔐 [Reset Password] No access token found in URL (checked both query params and hash)');
-        setSessionError('Invalid reset link. Please request a new password reset.');
-        setIsEstablishingSession(false);
+        logger.error('🔐 [Reset Password] ❌ FAILED: No access token found anywhere');
+        logger.error('🔐 [Reset Password]   - Not in route params');
+        logger.error('🔐 [Reset Password]   - Not in URL hash fragment');
+        logger.error('🔐 [Reset Password]   - Not in URL query params');
+
+        if (isMounted) {
+          setSessionError('Invalid reset link. Please request a new password reset.');
+          setIsEstablishingSession(false);
+        }
         return;
       }
 
-      logger.log('🔐 [Reset Password] Found access token, exchanging for session...');
+      logger.log('🔐 [Reset Password] 🔄 Exchanging tokens for session...');
       try {
         const { data, error } = await supabase.auth.setSession({
           access_token: accessToken,
           refresh_token: refreshToken || '',
         });
 
+        if (!isMounted) {
+          logger.log('🔐 [Reset Password] Component unmounted during token exchange, aborting');
+          return;
+        }
+
         if (error) {
-          logger.error('🔐 [Reset Password] Token exchange error:', error);
+          logger.error('🔐 [Reset Password] ❌ Token exchange error:', error.message);
+          logger.error('🔐 [Reset Password] Error details:', JSON.stringify(error));
           setSessionError('Your reset link has expired or is invalid.');
           setSessionReady(false);
         } else {
-          logger.log('🔐 [Reset Password] Session established successfully');
+          logger.log('🔐 [Reset Password] ✅ SUCCESS! Session established');
+          logger.log('🔐 [Reset Password] User ID:', data.session?.user?.id);
           setSessionReady(true);
           setSessionError(null);
         }
-      } catch (error) {
-        logger.error('🔐 [Reset Password] Token exchange failed:', error);
-        setSessionError('Failed to verify reset link. Please try again.');
-        setSessionReady(false);
+      } catch (error: any) {
+        logger.error('🔐 [Reset Password] ❌ Token exchange exception:', error.message);
+        if (isMounted) {
+          setSessionError('Failed to verify reset link. Please try again.');
+          setSessionReady(false);
+        }
       } finally {
-        setIsEstablishingSession(false);
+        if (isMounted) {
+          setIsEstablishingSession(false);
+        }
       }
     };
 
-    handleTokenExchange();
+    // Initialize: Try to get URL from multiple sources
+    const initialize = async () => {
+      logger.log('🔐 [Reset Password] 🚀 Initializing password reset flow...');
+
+      // Source 1: Try getInitialURL (works when app was closed)
+      try {
+        const initialUrl = await Linking.getInitialURL();
+        if (initialUrl) {
+          logger.log('🔐 [Reset Password] 📱 Got URL from getInitialURL (app was closed)');
+          await handleTokenExchange(initialUrl);
+          return; // Success, exit early
+        } else {
+          logger.log('🔐 [Reset Password] ℹ️ No initial URL (app was already running)');
+        }
+      } catch (error) {
+        logger.error('🔐 [Reset Password] Error getting initial URL:', error);
+      }
+
+      // Source 2: Try route params (if expo-router managed to parse them)
+      if (params.access_token) {
+        logger.log('🔐 [Reset Password] 📱 Got tokens from route params');
+        await handleTokenExchange(null);
+        return; // Success, exit early
+      }
+
+      // Source 3: Set up URL event listener (for when app was already running)
+      logger.log('🔐 [Reset Password] 👂 Setting up URL event listener...');
+      urlListener = Linking.addEventListener('url', (event) => {
+        logger.log('🔐 [Reset Password] 📱 Got URL from event listener:', event.url);
+        handleTokenExchange(event.url);
+      });
+
+      // If we reach here and still no tokens, show error after a delay
+      // (give the URL listener a chance to fire)
+      setTimeout(() => {
+        if (isMounted && !params.access_token) {
+          logger.error('🔐 [Reset Password] ❌ Timeout: No tokens received after 3 seconds');
+          handleTokenExchange(null); // This will trigger the error message
+        }
+      }, 3000);
+    };
+
+    initialize();
+
+    // Cleanup
+    return () => {
+      isMounted = false;
+      if (urlListener) {
+        urlListener.remove();
+        logger.log('🔐 [Reset Password] Removed URL event listener');
+      }
+    };
   }, [params]);
 
   const handleResetPassword = async () => {

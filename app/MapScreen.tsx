@@ -6,7 +6,7 @@ import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import Constants from 'expo-constants';
-import { getNearbyBlips, getSavedBlips } from '../lib/services/blips';
+import { getNearbyBlips, getSavedBlips, getRecentlyViewedBlips } from '../lib/services/blips';
 import { BlipWithDistance } from '../lib/types/database';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/contexts/AuthContext';
@@ -494,6 +494,7 @@ export default function MapScreen() {
   const [username, setUsername] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [showDebug, setShowDebug] = useState(false);
+  const [showRecentlyViewed, setShowRecentlyViewed] = useState(false);
 
   // New state for Figma-based UI
   const [selectedFilter, setSelectedFilter] = useState<FilterType>('public');
@@ -638,6 +639,18 @@ export default function MapScreen() {
       }
     }
   }, [params.focusBlipId, blips]);
+
+  // Refetch blips when Recently Viewed filter is toggled
+  useEffect(() => {
+    if (location && showRecentlyViewed) {
+      logger.log('🕒 Recently Viewed filter activated, fetching grace period blips...');
+      fetchNearbyBlips(location.latitude, location.longitude);
+    } else if (location && !showRecentlyViewed) {
+      // When turning off Recently Viewed, refetch normal nearby blips
+      logger.log('🗺️ Recently Viewed filter deactivated, fetching nearby blips...');
+      fetchNearbyBlips(location.latitude, location.longitude);
+    }
+  }, [showRecentlyViewed, location, fetchNearbyBlips]);
 
   // Load saved blips IDs when showSavedBlips is true
   useEffect(() => {
@@ -1314,6 +1327,18 @@ export default function MapScreen() {
     }, 15000); // 15 second timeout
 
     try {
+      // If Recently Viewed filter is active, fetch grace period blips
+      if (showRecentlyViewed) {
+        logger.log('📍 Loading recently viewed blips (grace period)...');
+        const recentlyViewedBlips = await getRecentlyViewedBlips();
+        clearTimeout(timeoutId);
+        logger.log('[fetchNearbyBlips] Recently viewed blips loaded:', recentlyViewedBlips.length);
+        setBlips(recentlyViewedBlips);
+        setBlipsError(null);
+        setIsLoadingBlips(false);
+        return;
+      }
+
       // Fetch ALL nearby blips without filtering
       // Filtering will be done synchronously in render
       const nearbyBlips = await getNearbyBlips(lat, lng, 50000); // Get all blips within 50km radius
@@ -1364,11 +1389,19 @@ export default function MapScreen() {
       clearTimeout(timeoutId); // Always clear timeout
       setIsLoadingBlips(false);
     }
-  }, []); // No dependencies - only refetch on location change
+  }, [showRecentlyViewed]); // Refetch when Recently Viewed filter changes
 
   // Filter blips synchronously based on active filter
   const filteredBlips = useMemo(() => {
-    logger.log('🔍 Filtering blips. Total:', blips.length, 'Filter:', activeFilter);
+    logger.log('🔍 Filtering blips. Total:', blips.length, 'Filter:', activeFilter, 'Recently Viewed:', showRecentlyViewed);
+
+    // If Recently Viewed filter is active, show only grace period blips
+    if (showRecentlyViewed) {
+      // Filter to show only blips viewed 1-7 days ago (already filtered by backend)
+      // The blips array should already contain these if we're calling getRecentlyViewedBlips
+      logger.log('🕒 Showing recently viewed blips (1-7 days grace period)');
+      return blips;
+    }
 
     // If filterCategoryId is set, filter by category first
     let categoryFilteredBlips = blips;
@@ -1413,7 +1446,7 @@ export default function MapScreen() {
     // Public filter shows everything (from category-filtered set)
     logger.log('🔍 Public filter - showing all blips:', categoryFilteredBlips.length);
     return categoryFilteredBlips;
-  }, [blips, activeFilter, filterUserId, filterCategoryId, filterCategoryName, showSavedBlips, savedBlipIds, user, friendIds, followingIds]);
+  }, [blips, activeFilter, filterUserId, filterCategoryId, filterCategoryName, showSavedBlips, savedBlipIds, showRecentlyViewed, user, friendIds, followingIds]);
 
   // Simple clustering based on proximity
   const clusteredMarkers = useMemo(() => {
@@ -1868,6 +1901,104 @@ export default function MapScreen() {
         }}
         isDarkMode={isUIDarkMode}
       />
+
+      {/* Blip View Mode Toggle - New vs Recently Viewed */}
+      <View style={[
+        styles.blipModeToggle,
+        { backgroundColor: isUIDarkMode ? 'rgba(42, 42, 42, 0.95)' : 'rgba(255, 255, 255, 0.95)' }
+      ]}>
+        <TouchableOpacity
+          style={[
+            styles.toggleOption,
+            !showRecentlyViewed && styles.toggleOptionActive,
+          ]}
+          onPress={() => {
+            if (showRecentlyViewed) {
+              setShowRecentlyViewed(false);
+            }
+          }}
+          activeOpacity={0.7}
+        >
+          {!showRecentlyViewed && (
+            <LinearGradient
+              colors={['#FF6B9D', '#FFA06B']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.toggleActiveBackground}
+            />
+          )}
+          <MaterialCommunityIcons
+            name="star-outline"
+            size={16}
+            color={!showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999')}
+            style={{ zIndex: 1 }}
+          />
+          <Text style={[
+            styles.toggleText,
+            { color: !showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999') },
+            { zIndex: 1 }
+          ]}>
+            New Blips
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[
+            styles.toggleOption,
+            showRecentlyViewed && styles.toggleOptionActive,
+          ]}
+          onPress={() => {
+            if (!showRecentlyViewed) {
+              setShowRecentlyViewed(true);
+              // Clear other filters
+              setFilterUserId(null);
+              setFilterUsername('');
+              setFilterCategoryId(null);
+              setFilterCategoryName('');
+              setShowSavedBlips(false);
+              setActiveFilter('Public');
+              setSelectedFilter('public');
+            }
+          }}
+          activeOpacity={0.7}
+        >
+          {showRecentlyViewed && (
+            <LinearGradient
+              colors={['#FF6B9D', '#FFA06B']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.toggleActiveBackground}
+            />
+          )}
+          <MaterialCommunityIcons
+            name="history"
+            size={16}
+            color={showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999')}
+            style={{ zIndex: 1 }}
+          />
+          <Text style={[
+            styles.toggleText,
+            { color: showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999') },
+            { zIndex: 1 }
+          ]}>
+            Recently Viewed
+          </Text>
+          <View style={[
+            styles.graceBadge,
+            {
+              backgroundColor: showRecentlyViewed ? 'rgba(255, 255, 255, 0.25)' : (isUIDarkMode ? 'rgba(255, 107, 157, 0.15)' : 'rgba(255, 107, 157, 0.1)'),
+              zIndex: 1
+            }
+          ]}>
+            <Text style={[
+              styles.graceBadgeText,
+              { color: showRecentlyViewed ? '#fff' : '#FF6B9D' }
+            ]}>
+              6d
+            </Text>
+          </View>
+        </TouchableOpacity>
+      </View>
 
       {/* Saved Blips Filter Indicator */}
       {showSavedBlips && (
@@ -2984,5 +3115,62 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: 0.5,
+  },
+  // Blip Mode Toggle (New vs Recently Viewed)
+  blipModeToggle: {
+    position: 'absolute',
+    top: 175,
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
+    borderRadius: 12,
+    padding: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 3,
+    zIndex: 96,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 0, 0, 0.05)',
+  },
+  toggleOption: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    gap: 6,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  toggleOptionActive: {
+    // Active state is handled by gradient
+  },
+  toggleActiveBackground: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 10,
+  },
+  toggleText: {
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: 0.2,
+  },
+  graceBadge: {
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 8,
+    marginLeft: 2,
+  },
+  graceBadgeText: {
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 0.3,
   },
 });

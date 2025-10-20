@@ -317,11 +317,12 @@ export async function getNearbyBlips(
           const viewedBlipMap = new Map(viewedBlips?.map((v: any) => [v.blip_id, v.viewed_at]) || []);
           logger.log('[getNearbyBlips] User has viewed', viewedBlipMap.size, 'blips');
 
-          // Calculate 3 days ago timestamp
-          const threeDaysAgo = new Date();
-          threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
+          // Calculate 24 hours ago timestamp
+          const oneDayAgo = new Date();
+          oneDayAgo.setDate(oneDayAgo.getDate() - 1);
 
-          // Filter out viewed blips older than 3 days (except own blips)
+          // Filter out viewed blips older than 24 hours (except own blips)
+          // After 24 hours, blips move to "Recently Viewed" section for 6 more days
           const filteredBlips = nearbyBlips.filter(blip => {
             // Always show own blips
             if (blip.user_id === user.id) return true;
@@ -330,12 +331,12 @@ export async function getNearbyBlips(
             const viewedAt = viewedBlipMap.get(blip.id);
             if (!viewedAt) return true; // Not viewed yet, show it
 
-            // Hide if viewed more than 3 days ago
+            // Hide if viewed more than 24 hours ago
             const viewDate = new Date(viewedAt);
-            return viewDate > threeDaysAgo;
+            return viewDate > oneDayAgo;
           });
 
-          logger.log('[getNearbyBlips] After 3-day filter:', filteredBlips.length, 'blips');
+          logger.log('[getNearbyBlips] After 24-hour filter:', filteredBlips.length, 'blips');
 
           // Add has_viewed flag to each blip
           return filteredBlips.map(blip => ({
@@ -813,6 +814,71 @@ export async function getSavedBlipsCount(): Promise<number> {
   } catch (error) {
     logger.error('Error in getSavedBlipsCount:', error);
     return 0;
+  }
+}
+
+/**
+ * Get recently viewed blips (viewed 1-7 days ago)
+ * These are blips in the "grace period" before permanent removal
+ */
+export async function getRecentlyViewedBlips(): Promise<BlipWithDistance[]> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      return [];
+    }
+
+    // Calculate time windows
+    const oneDayAgo = new Date();
+    oneDayAgo.setDate(oneDayAgo.getDate() - 1);
+
+    const sevenDaysAgo = new Date();
+    sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+
+    // Get blips viewed between 1-7 days ago (24 hours to 7 days)
+    const { data: viewData, error: viewError } = await supabase
+      .from('blip_views')
+      .select('blip_id, viewed_at')
+      .eq('viewer_id', user.id)
+      .lt('viewed_at', oneDayAgo.toISOString())
+      .gte('viewed_at', sevenDaysAgo.toISOString())
+      .order('viewed_at', { ascending: false });
+
+    if (viewError) {
+      logger.error('Error fetching recently viewed blips:', viewError);
+      return [];
+    }
+
+    if (!viewData || viewData.length === 0) {
+      return [];
+    }
+
+    // Get the actual blip data
+    const blipIds = viewData.map(v => v.blip_id);
+    const { data: blipsData, error: blipsError } = await supabase
+      .from('blips')
+      .select('id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,video_url,thumbnail_url')
+      .in('id', blipIds);
+
+    if (blipsError) {
+      logger.error('Error fetching blip data:', blipsError);
+      return [];
+    }
+
+    // Filter out blips from blocked users
+    const blockedUserIds = await getAllBlockedUserIds();
+    const filteredBlips = (blipsData || []).filter(blip => !blockedUserIds.has(blip.user_id));
+
+    // Add has_viewed flag and distance (distance = 0 since these are previously viewed)
+    return filteredBlips.map(blip => ({
+      ...blip,
+      has_viewed: true,
+      distance_meters: 0, // Not relevant for recently viewed
+    }));
+  } catch (error) {
+    logger.error('Error in getRecentlyViewedBlips:', error);
+    return [];
   }
 }
 
