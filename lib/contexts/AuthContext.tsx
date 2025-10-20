@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
 import { Session, User } from '@supabase/supabase-js';
-import { AppState, AppStateStatus } from 'react-native';
+import { AppState, AppStateStatus, View, ActivityIndicator, StyleSheet } from 'react-native';
 import { supabase } from '../supabase';
 import { registerForPushNotificationsAsync } from '../services/notifications';
 import { logger } from '../utils/logger';
@@ -138,15 +138,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   /**
    * IMPROVED: Initialize auth with proper sequencing and error handling
+   * FIXED: Add 3-second safety timeout to prevent black screen on slow networks
    */
   useEffect(() => {
     isMountedRef.current = true;
     logger.log('🔐 [AuthContext] Initializing auth...');
 
     let authSubscription: { unsubscribe: () => void } | null = null;
+    let safetyTimeoutId: NodeJS.Timeout | null = null;
 
     const initializeAuth = async () => {
       try {
+        // Safety timeout: Force show app after 3 seconds regardless of auth state
+        // This prevents indefinite black screens on slow networks or errors
+        safetyTimeoutId = setTimeout(() => {
+          if (!isMountedRef.current) return;
+          logger.warn('⏱️ [AuthContext] Safety timeout reached (3s), showing app anyway');
+          setIsReady(true);
+          setIsLoading(false);
+        }, 3000);
+
         // Step 1: Get initial session
         const { data: { session: initialSession }, error } = await supabase.auth.getSession();
 
@@ -157,6 +168,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (!isMountedRef.current) return;
+
+        // Clear safety timeout since we got a response
+        if (safetyTimeoutId) {
+          clearTimeout(safetyTimeoutId);
+          safetyTimeoutId = null;
+        }
 
         // Step 2: Update state (only if mounted)
         currentSessionIdRef.current = initialSession?.user?.id || null;
@@ -228,6 +245,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Cleanup
     return () => {
       isMountedRef.current = false;
+      if (safetyTimeoutId) {
+        clearTimeout(safetyTimeoutId);
+      }
       authSubscription?.unsubscribe();
       logger.log('🔐 [AuthContext] Cleaned up auth subscription');
     };
@@ -260,9 +280,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setIsBypassed(bypassed);
   };
 
-  // Don't render children until auth is ready to prevent mounting errors
+  // Show loading screen while auth is initializing
+  // This prevents black screen and provides visual feedback
   if (!isReady) {
-    return null;
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#FF4D00" />
+      </View>
+    );
   }
 
   return (
@@ -279,6 +304,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     </AuthContext.Provider>
   );
 }
+
+const styles = StyleSheet.create({
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#1A1A1A', // Match dark theme background
+  },
+});
 
 export function useAuth() {
   const context = useContext(AuthContext);
