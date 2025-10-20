@@ -38,8 +38,13 @@ export default function ForgotPasswordScreen() {
     try {
       logger.log('🔐 [Password Reset] Sending password reset email...');
 
+      // Use a Supabase-hosted redirect URL that will then redirect to the app
+      // This ensures tokens are properly passed through the browser → app transition
+      const supabaseUrl = 'https://obtsdsztblemlbvcrcdy.supabase.co';
+      const redirectUrl = `${supabaseUrl}/auth/v1/verify?redirect_to=${encodeURIComponent('blipss://auth/reset-password')}&type=recovery`;
+
       const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: 'blipss://auth/reset-password',
+        redirectTo: redirectUrl,
       });
 
       if (error) {
