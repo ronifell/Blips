@@ -2,13 +2,13 @@ import React from 'react';
 import {
   View,
   Text,
-  Image,
   StyleSheet,
   TouchableOpacity,
   ViewStyle,
   ImageStyle,
   TextStyle,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { colors, spacing, typography, borderRadius, shadows } from '@/lib/constants/theme';
 
 interface AvatarProps {
@@ -64,10 +64,12 @@ export const Avatar: React.FC<AvatarProps> = ({
         <Image
           source={{ uri }}
           style={[styles.image, imageContainerStyle]}
-          resizeMode="cover"
+          contentFit="cover"
+          cachePolicy="memory-disk"
+          transition={200}
+          placeholder={{ uri: undefined }}
           accessible={true}
           accessibilityLabel={name ? `${name}'s avatar` : 'User avatar'}
-          accessibilityRole="image"
         />
       ) : (
         <View

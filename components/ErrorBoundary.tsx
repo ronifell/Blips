@@ -1,11 +1,14 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { colors, spacing, typography, borderRadius } from '@/lib/constants/theme';
 import { logger } from '../lib/utils/logger';
 
 interface Props {
   children: ReactNode;
-  fallback?: ReactNode;
+  fallback?: (error: Error, resetError: () => void) => ReactNode;
+  onError?: (error: Error, errorInfo: ErrorInfo) => void;
+  name?: string;
 }
 
 interface State {
@@ -36,9 +39,10 @@ class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     // Log error details for debugging
-    logger.error('Error caught by ErrorBoundary:', error);
-    logger.error('Error Info:', errorInfo);
-    logger.error('Component Stack:', errorInfo.componentStack);
+    const componentName = this.props.name || 'Unknown Component';
+    logger.error(`❌ [ErrorBoundary] Error in ${componentName}:`, error);
+    logger.error('   Error Info:', errorInfo);
+    logger.error('   Component Stack:', errorInfo.componentStack);
 
     // Update state with error info
     this.setState({
@@ -46,8 +50,10 @@ class ErrorBoundary extends Component<Props, State> {
       errorInfo,
     });
 
-    // In production, you might want to send this to an error tracking service
-    // Example: logErrorToService(error, errorInfo);
+    // Call custom error handler if provided
+    if (this.props.onError) {
+      this.props.onError(error, errorInfo);
+    }
   }
 
   handleReset = () => {
@@ -60,27 +66,35 @@ class ErrorBoundary extends Component<Props, State> {
   };
 
   render() {
-    if (this.state.hasError) {
+    if (this.state.hasError && this.state.error) {
       // Custom fallback UI if provided
       if (this.props.fallback) {
-        return this.props.fallback;
+        return this.props.fallback(this.state.error, this.handleReset);
       }
 
       // Default fallback UI
       return (
         <View style={styles.container}>
-          <View style={styles.content}>
+          <ScrollView
+            style={styles.scrollView}
+            contentContainerStyle={styles.scrollContent}
+          >
             <View style={styles.iconContainer}>
               <MaterialCommunityIcons
                 name="alert-circle-outline"
                 size={64}
-                color="#FF6B9D"
+                color={colors.error}
               />
             </View>
 
-            <Text style={styles.title}>Oops! Something went wrong</Text>
+            <Text style={styles.title}>Something went wrong</Text>
+
+            {this.props.name && (
+              <Text style={styles.componentName}>in {this.props.name}</Text>
+            )}
+
             <Text style={styles.message}>
-              We encountered an unexpected error. Don't worry, your data is safe.
+              An unexpected error occurred. Please try again.
             </Text>
 
             {__DEV__ && this.state.error && (
@@ -98,17 +112,17 @@ class ErrorBoundary extends Component<Props, State> {
             <TouchableOpacity
               style={styles.retryButton}
               onPress={this.handleReset}
-              activeOpacity={0.8}
+              activeOpacity={0.7}
             >
               <MaterialCommunityIcons
                 name="refresh"
                 size={20}
-                color="#FFF"
+                color={colors.white}
                 style={styles.retryIcon}
               />
               <Text style={styles.retryText}>Try Again</Text>
             </TouchableOpacity>
-          </View>
+          </ScrollView>
         </View>
       );
     }
@@ -120,87 +134,89 @@ class ErrorBoundary extends Component<Props, State> {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F5F5F5',
+    backgroundColor: colors.background,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
-  },
-  content: {
-    alignItems: 'center',
-    maxWidth: 400,
+    padding: spacing.xl,
   },
   iconContainer: {
     width: 100,
     height: 100,
     borderRadius: 50,
-    backgroundColor: '#FFF0F5',
+    backgroundColor: colors.backgroundSecondary,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 24,
+    marginBottom: spacing.xl,
   },
   title: {
     fontSize: 24,
-    fontWeight: '700',
-    color: '#333',
-    marginBottom: 12,
+    fontWeight: typography.fontWeight.bold,
+    color: colors.white,
+    marginBottom: spacing.sm,
+    textAlign: 'center',
+  },
+  componentName: {
+    fontSize: 16,
+    color: colors.textSecondary,
+    marginBottom: spacing.lg,
     textAlign: 'center',
   },
   message: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
     textAlign: 'center',
     lineHeight: 24,
-    marginBottom: 32,
+    marginBottom: spacing.xl,
   },
   errorDetails: {
-    backgroundColor: '#FFF',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 24,
+    backgroundColor: colors.backgroundSecondary,
+    borderRadius: borderRadius.md,
+    padding: spacing.md,
+    marginBottom: spacing.xl,
     width: '100%',
-    borderWidth: 1,
-    borderColor: '#E0E0E0',
   },
   errorTitle: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#333',
-    marginBottom: 8,
+    fontWeight: typography.fontWeight.semibold,
+    color: colors.error,
+    marginBottom: spacing.sm,
   },
   errorText: {
     fontSize: 12,
-    color: '#FF3B30',
+    color: colors.white,
     fontFamily: 'monospace',
-    marginBottom: 8,
+    marginBottom: spacing.md,
+    lineHeight: 18,
   },
   stackText: {
     fontSize: 11,
-    color: '#666',
+    color: colors.textSecondary,
     fontFamily: 'monospace',
     lineHeight: 16,
   },
   retryButton: {
     flexDirection: 'row',
-    backgroundColor: '#FF6B9D',
-    paddingHorizontal: 32,
-    paddingVertical: 16,
-    borderRadius: 12,
+    backgroundColor: colors.primary,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
+    borderRadius: borderRadius.md,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#FF6B9D',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
     minWidth: 180,
   },
   retryIcon: {
-    marginRight: 8,
+    marginRight: spacing.sm,
   },
   retryText: {
-    color: '#FFF',
+    color: colors.white,
     fontSize: 16,
-    fontWeight: '600',
+    fontWeight: typography.fontWeight.semibold,
   },
 });
 

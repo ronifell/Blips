@@ -5,38 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { logger } from '../utils/logger';
 import { getAllBlockedUserIds } from './blocks';
-
-/**
- * Retry a function with exponential backoff
- */
-async function retryWithBackoff<T>(
-  fn: () => Promise<T>,
-  maxRetries: number = 3,
-  initialDelay: number = 1000
-): Promise<T> {
-  let lastError: any;
-
-  for (let i = 0; i < maxRetries; i++) {
-    try {
-      return await fn();
-    } catch (error) {
-      lastError = error;
-
-      // Don't retry on auth errors
-      if ((error as any)?.code === 'PGRST301' || (error as any)?.message?.includes('JWT')) {
-        throw error;
-      }
-
-      if (i < maxRetries - 1) {
-        const delay = initialDelay * Math.pow(2, i);
-        logger.log(`⚠️ Retry attempt ${i + 1}/${maxRetries} after ${delay}ms`);
-        await new Promise(resolve => setTimeout(resolve, delay));
-      }
-    }
-  }
-
-  throw lastError;
-}
+import { withRetry } from '../utils/retry';
 
 /**
  * Create a new blip in the database
@@ -49,26 +18,35 @@ export async function createBlip(input: CreateBlipInput): Promise<Blip | null> {
       throw new Error('User not authenticated');
     }
 
-    const { data, error } = await supabase
-      .from('blips')
-      .insert([
-        {
-          user_id: user.id,
-          video_url: input.video_url,
-          latitude: input.latitude,
-          longitude: input.longitude,
-          title: input.title || null,
-          description: input.description || null,
-          duration: input.duration || null,
-          thumbnail_url: input.thumbnail_url || null,
-          visibility: input.visibility || 'public',
-          scheduled_at: input.scheduled_at || null,
-          delete_at: input.delete_at || null,
-          is_scheduled: input.is_scheduled || false,
-        },
-      ])
-      .select()
-      .single();
+    // Wrap database insert with retry logic for network resilience
+    const { data, error } = await withRetry(
+      async () => {
+        const result = await supabase
+          .from('blips')
+          .insert([
+            {
+              user_id: user.id,
+              video_url: input.video_url,
+              latitude: input.latitude,
+              longitude: input.longitude,
+              title: input.title || null,
+              description: input.description || null,
+              duration: input.duration || null,
+              thumbnail_url: input.thumbnail_url || null,
+              visibility: input.visibility || 'public',
+              scheduled_at: input.scheduled_at || null,
+              delete_at: input.delete_at || null,
+              is_scheduled: input.is_scheduled || false,
+            },
+          ])
+          .select()
+          .single();
+
+        if (result.error) throw result.error;
+        return result;
+      },
+      { maxRetries: 3 }
+    );
 
     if (error) {
       logger.error('Error creating blip:', error);

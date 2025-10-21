@@ -5,9 +5,17 @@ import { supabase } from '../supabase';
 import { registerForPushNotificationsAsync } from '../services/notifications';
 import { logger } from '../utils/logger';
 
+interface UserProfile {
+  username: string;
+  avatar_url: string | null;
+  is_admin: boolean;
+  is_verified: boolean;
+}
+
 interface AuthContextType {
   session: Session | null;
   user: User | null;
+  userProfile: UserProfile | null;
   isLoading: boolean;
   isBypassed: boolean;
   isAdmin: boolean;
@@ -18,6 +26,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType>({
   session: null,
   user: null,
+  userProfile: null,
   isLoading: true,
   isBypassed: false,
   isAdmin: false,
@@ -28,6 +37,7 @@ const AuthContext = createContext<AuthContextType>({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isBypassed, setIsBypassed] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -37,35 +47,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isMountedRef = useRef(true);
   const sessionRefreshInProgressRef = useRef(false);
 
-  // Load user profile data including admin status
+  // OPTIMIZED: Load FULL user profile data on startup (username, avatar, admin status, verified)
+  // This prevents every screen from making separate database queries
   const loadUserProfile = async (userId: string): Promise<boolean> => {
     try {
       const { data, error } = await supabase
         .from('users')
-        .select('is_admin')
+        .select('username, avatar_url, is_admin, is_verified')
         .eq('id', userId)
         .maybeSingle();
 
       if (error) {
         logger.error('❌ [AuthContext] Error loading user profile:', error);
-        if (isMountedRef.current) setIsAdmin(false);
+        if (isMountedRef.current) {
+          setIsAdmin(false);
+          setUserProfile(null);
+        }
         return false;
       }
 
       if (!data) {
         logger.warn('⚠️ [AuthContext] No user profile found - user record missing in users table');
-        if (isMountedRef.current) setIsAdmin(false);
+        if (isMountedRef.current) {
+          setIsAdmin(false);
+          setUserProfile(null);
+        }
         return false;
       }
 
-      logger.log('👤 [AuthContext] User profile loaded. Admin status:', data?.is_admin || false);
+      logger.log('👤 [AuthContext] User profile loaded:', data.username, 'Admin:', data?.is_admin || false);
       if (isMountedRef.current) {
         setIsAdmin(data?.is_admin || false);
+        setUserProfile({
+          username: data.username,
+          avatar_url: data.avatar_url,
+          is_admin: data.is_admin || false,
+          is_verified: data.is_verified || false,
+        });
       }
       return true;
     } catch (error) {
       logger.error('❌ [AuthContext] Failed to load user profile:', error);
-      if (isMountedRef.current) setIsAdmin(false);
+      if (isMountedRef.current) {
+        setIsAdmin(false);
+        setUserProfile(null);
+      }
       return false;
     }
   };
@@ -237,6 +263,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         registerForPushNotificationsAsync(newSession.user.id);
       } else {
         setIsAdmin(false);
+        setUserProfile(null);
       }
     });
 
@@ -294,6 +321,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider value={{
       session,
       user,
+      userProfile,
       isLoading,
       isBypassed,
       isAdmin,

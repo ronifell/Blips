@@ -217,84 +217,80 @@ export async function getBlipComments(
 
     if (!comments) return [];
 
-    // Fetch replies for each comment
-    const commentsWithReplies = await Promise.all(
-      comments.map(async (comment) => {
-        const { data: replies } = await supabase
-          .from('blip_comments')
-          .select(`
-            *,
-            user:users!blip_comments_user_id_fkey (
-              username,
-              avatar_url
-            )
-          `)
-          .eq('parent_comment_id', comment.id)
-          .order('created_at', { ascending: true });
+    // OPTIMIZED: Fetch ALL replies for all comments in a single query (instead of N queries)
+    const commentIds = comments.map((c) => c.id);
+    const { data: allReplies } = await supabase
+      .from('blip_comments')
+      .select(`
+        *,
+        user:users!blip_comments_user_id_fkey (
+          username,
+          avatar_url
+        )
+      `)
+      .in('parent_comment_id', commentIds)
+      .order('created_at', { ascending: true });
 
-        return {
-          ...comment,
-          replies: replies || [],
-        };
-      })
-    );
+    // Group replies by parent comment ID
+    const repliesByParent = (allReplies || []).reduce((acc, reply) => {
+      if (!acc[reply.parent_comment_id]) {
+        acc[reply.parent_comment_id] = [];
+      }
+      acc[reply.parent_comment_id].push(reply);
+      return acc;
+    }, {} as Record<string, any[]>);
 
-    // Fetch like counts and user's like status for all comments
-    const enrichedComments = await Promise.all(
-      commentsWithReplies.map(async (comment) => {
-        const { count: likesCount } = await supabase
-          .from('blip_comment_likes')
-          .select('*', { count: 'exact', head: true })
-          .eq('comment_id', comment.id);
+    // Attach replies to comments
+    const commentsWithReplies = comments.map((comment) => ({
+      ...comment,
+      replies: repliesByParent[comment.id] || [],
+    }));
 
-        let isLiked = false;
-        if (user) {
-          const { data: userLike } = await supabase
-            .from('blip_comment_likes')
-            .select('id')
-            .eq('comment_id', comment.id)
-            .eq('user_id', user.id)
-            .maybeSingle();
+    // OPTIMIZED: Fetch ALL like counts for all comments+replies in a single query
+    const allCommentIds = [
+      ...commentIds,
+      ...(allReplies || []).map((r) => r.id),
+    ];
 
-          isLiked = !!userLike;
-        }
+    // Fetch like counts for all comments in batch
+    const { data: allLikeCounts } = await supabase
+      .from('blip_comment_likes')
+      .select('comment_id')
+      .in('comment_id', allCommentIds);
 
-        // Also fetch likes for replies
-        const enrichedReplies = await Promise.all(
-          (comment.replies || []).map(async (reply) => {
-            const { count: replyLikesCount } = await supabase
-              .from('blip_comment_likes')
-              .select('*', { count: 'exact', head: true })
-              .eq('comment_id', reply.id);
+    // Count likes per comment
+    const likeCountMap = (allLikeCounts || []).reduce((acc, like) => {
+      acc[like.comment_id] = (acc[like.comment_id] || 0) + 1;
+      return acc;
+    }, {} as Record<string, number>);
 
-            let isReplyLiked = false;
-            if (user) {
-              const { data: userReplyLike } = await supabase
-                .from('blip_comment_likes')
-                .select('id')
-                .eq('comment_id', reply.id)
-                .eq('user_id', user.id)
-                .maybeSingle();
+    // OPTIMIZED: Fetch ALL user likes in a single query (if user is logged in)
+    let userLikesSet = new Set<string>();
+    if (user) {
+      const { data: userLikes } = await supabase
+        .from('blip_comment_likes')
+        .select('comment_id')
+        .in('comment_id', allCommentIds)
+        .eq('user_id', user.id);
 
-              isReplyLiked = !!userReplyLike;
-            }
+      userLikesSet = new Set((userLikes || []).map((l) => l.comment_id));
+    }
 
-            return {
-              ...reply,
-              likes_count: replyLikesCount || 0,
-              is_liked: isReplyLiked,
-            };
-          })
-        );
+    // Attach like counts and user like status to comments and replies
+    const enrichedComments = commentsWithReplies.map((comment) => {
+      const enrichedReplies = (comment.replies || []).map((reply: any) => ({
+        ...reply,
+        likes_count: likeCountMap[reply.id] || 0,
+        is_liked: userLikesSet.has(reply.id),
+      }));
 
-        return {
-          ...comment,
-          likes_count: likesCount || 0,
-          is_liked: isLiked,
-          replies: enrichedReplies,
-        };
-      })
-    );
+      return {
+        ...comment,
+        likes_count: likeCountMap[comment.id] || 0,
+        is_liked: userLikesSet.has(comment.id),
+        replies: enrichedReplies,
+      };
+    });
 
     // Sort by most liked if that filter was selected
     if (filter === 'most_liked') {

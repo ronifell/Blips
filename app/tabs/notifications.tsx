@@ -439,7 +439,7 @@ export default function NotificationsScreen() {
       <View style={styles.notificationContent}>
         <View style={styles.avatar}>
           {item.user?.avatar_url ? (
-            <Image source={{ uri: item.user.avatar_url }} style={styles.avatarImage} />
+            <Image source={{ uri: item.user.avatar_url }} style={styles.avatarImage} cachePolicy="memory-disk" />
           ) : (
             <Text style={styles.avatarText}>
               {item.user?.username?.charAt(0).toUpperCase() || '?'}
@@ -471,6 +471,7 @@ export default function NotificationsScreen() {
           <Image
             source={{ uri: item.blip.thumbnail_url }}
             style={styles.blipThumbnail}
+            cachePolicy="memory-disk"
           />
         )}
       </View>

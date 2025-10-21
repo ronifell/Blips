@@ -42,7 +42,7 @@ export default ({ config }) => {
       ios: {
         supportsTablet: true,
         bundleIdentifier: "com.blipss.app",
-        buildNumber: "85",
+        buildNumber: "86",
         config: {
           googleMapsApiKey: googleMapsApiKey
         },
