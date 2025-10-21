@@ -496,6 +496,11 @@ export default function MapScreen() {
   const [showDebug, setShowDebug] = useState(false);
   const [showRecentlyViewed, setShowRecentlyViewed] = useState(false);
 
+  // Toggle fade animation states
+  const toggleOpacity = useRef(new Animated.Value(0.2)).current;
+  const [isToggleActive, setIsToggleActive] = useState(false);
+  const fadeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
   // New state for Figma-based UI
   const [selectedFilter, setSelectedFilter] = useState<FilterType>('public');
   const [currentNavTab, setCurrentNavTab] = useState<NavTab>('home');
@@ -596,8 +601,44 @@ export default function MapScreen() {
   const isInitialLoadRef = useRef(true);
   const lastFocusedBlipIdRef = useRef<string | null>(null);
   const refetchDebounceRef = useRef<NodeJS.Timeout | null>(null);
+  const isUserDragRef = useRef(false); // Track if region change is from user interaction
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [categoryColors, setCategoryColors] = useState<Record<string, string>>({});
+
+  // Handler to activate toggle (fade in) and schedule fade out
+  const activateToggle = useCallback(() => {
+    // Clear any existing timeout
+    if (fadeTimeoutRef.current) {
+      clearTimeout(fadeTimeoutRef.current);
+    }
+
+    // Fade in to full opacity
+    setIsToggleActive(true);
+    Animated.timing(toggleOpacity, {
+      toValue: 1.0,
+      duration: 200,
+      useNativeDriver: true,
+    }).start();
+
+    // Schedule fade out after 3 seconds
+    fadeTimeoutRef.current = setTimeout(() => {
+      setIsToggleActive(false);
+      Animated.timing(toggleOpacity, {
+        toValue: 0.2,
+        duration: 300,
+        useNativeDriver: true,
+      }).start();
+    }, 3000);
+  }, [toggleOpacity]);
+
+  // Cleanup fade timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (fadeTimeoutRef.current) {
+        clearTimeout(fadeTimeoutRef.current);
+      }
+    };
+  }, []);
 
   // Set activeFilter to 'Filter' when navigating with filterUserId or categoryId param
   useEffect(() => {
@@ -1707,8 +1748,22 @@ export default function MapScreen() {
         initialRegion={location}
         showsUserLocation={!__DEV__}
         showsMyLocationButton={false}
+        onPanDrag={() => {
+          // User is manually dragging the map
+          isUserDragRef.current = true;
+        }}
         onRegionChangeComplete={(region) => {
           setMapRegion(region);
+
+          // Reset zoom state ONLY when user manually moves/zooms the map
+          // Do NOT reset when location automatically updates (blue dot moving)
+          if (isZoomedIn && isUserDragRef.current) {
+            logger.log('🔄 User manually moved map, resetting isZoomedIn to false');
+            setIsZoomedIn(false);
+          }
+
+          // Reset the flag after processing
+          isUserDragRef.current = false;
 
           // Debounce blip fetching to avoid excessive API calls when user is panning/zooming
           if (mapRegionDebounceRef.current) {
@@ -1903,102 +1958,118 @@ export default function MapScreen() {
       />
 
       {/* Blip View Mode Toggle - New vs Recently Viewed */}
-      <View style={[
-        styles.blipModeToggle,
-        { backgroundColor: isUIDarkMode ? 'rgba(42, 42, 42, 0.95)' : 'rgba(255, 255, 255, 0.95)' }
-      ]}>
-        <TouchableOpacity
-          style={[
-            styles.toggleOption,
-            !showRecentlyViewed && styles.toggleOptionActive,
-          ]}
-          onPress={() => {
-            if (showRecentlyViewed) {
-              setShowRecentlyViewed(false);
-            }
-          }}
-          activeOpacity={0.7}
-        >
-          {!showRecentlyViewed && (
-            <LinearGradient
-              colors={['#FF6B9D', '#FFA06B']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.toggleActiveBackground}
-            />
-          )}
-          <MaterialCommunityIcons
-            name="star-outline"
-            size={16}
-            color={!showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999')}
-            style={{ zIndex: 1 }}
-          />
-          <Text style={[
-            styles.toggleText,
-            { color: !showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999') },
-            { zIndex: 1 }
-          ]}>
-            New Blips
-          </Text>
-        </TouchableOpacity>
+      <TouchableOpacity
+        activeOpacity={1}
+        onPress={activateToggle}
+        style={styles.blipModeToggle}
+      >
+        <Animated.View style={[
+          {
+            backgroundColor: isUIDarkMode ? 'rgba(42, 42, 42, 0.95)' : 'rgba(255, 255, 255, 0.95)',
+            opacity: toggleOpacity,
+            flex: 1,
+            flexDirection: 'row',
+            borderRadius: 12,
+            padding: 3,
+          }
+        ]}>
+          <TouchableOpacity
+              style={[
+                styles.toggleOption,
+                !showRecentlyViewed && styles.toggleOptionActive,
+              ]}
+              onPress={() => {
+                if (showRecentlyViewed) {
+                  setShowRecentlyViewed(false);
+                }
+              }}
+              activeOpacity={0.7}
+              disabled={!isToggleActive}
+              pointerEvents={isToggleActive ? 'auto' : 'none'}
+            >
+              {!showRecentlyViewed && (
+                <LinearGradient
+                  colors={['#FF6B9D', '#FFA06B']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.toggleActiveBackground}
+                />
+              )}
+              <MaterialCommunityIcons
+                name="star-outline"
+                size={16}
+                color={!showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999')}
+                style={{ zIndex: 1 }}
+              />
+              <Text style={[
+                styles.toggleText,
+                { color: !showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999') },
+                { zIndex: 1 }
+              ]}>
+                New Blips
+              </Text>
+            </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[
-            styles.toggleOption,
-            showRecentlyViewed && styles.toggleOptionActive,
-          ]}
-          onPress={() => {
-            if (!showRecentlyViewed) {
-              setShowRecentlyViewed(true);
-              // Clear other filters
-              setFilterUserId(null);
-              setFilterUsername('');
-              setFilterCategoryId(null);
-              setFilterCategoryName('');
-              setShowSavedBlips(false);
-              setActiveFilter('Public');
-              setSelectedFilter('public');
-            }
-          }}
-          activeOpacity={0.7}
-        >
-          {showRecentlyViewed && (
-            <LinearGradient
-              colors={['#FF6B9D', '#FFA06B']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.toggleActiveBackground}
-            />
-          )}
-          <MaterialCommunityIcons
-            name="history"
-            size={16}
-            color={showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999')}
-            style={{ zIndex: 1 }}
-          />
-          <Text style={[
-            styles.toggleText,
-            { color: showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999') },
-            { zIndex: 1 }
-          ]}>
-            Recently Viewed
-          </Text>
-          <View style={[
-            styles.graceBadge,
-            {
-              backgroundColor: showRecentlyViewed ? 'rgba(255, 255, 255, 0.25)' : (isUIDarkMode ? 'rgba(255, 107, 157, 0.15)' : 'rgba(255, 107, 157, 0.1)'),
-              zIndex: 1
-            }
-          ]}>
-            <Text style={[
-              styles.graceBadgeText,
-              { color: showRecentlyViewed ? '#fff' : '#FF6B9D' }
-            ]}>
-              6d
-            </Text>
-          </View>
-        </TouchableOpacity>
-      </View>
+            <TouchableOpacity
+              style={[
+                styles.toggleOption,
+                showRecentlyViewed && styles.toggleOptionActive,
+              ]}
+              onPress={() => {
+                if (!showRecentlyViewed) {
+                  setShowRecentlyViewed(true);
+                  // Clear other filters
+                  setFilterUserId(null);
+                  setFilterUsername('');
+                  setFilterCategoryId(null);
+                  setFilterCategoryName('');
+                  setShowSavedBlips(false);
+                  setActiveFilter('Public');
+                  setSelectedFilter('public');
+                }
+              }}
+              activeOpacity={0.7}
+              disabled={!isToggleActive}
+              pointerEvents={isToggleActive ? 'auto' : 'none'}
+            >
+              {showRecentlyViewed && (
+                <LinearGradient
+                  colors={['#FF6B9D', '#FFA06B']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={styles.toggleActiveBackground}
+                />
+              )}
+              <MaterialCommunityIcons
+                name="history"
+                size={16}
+                color={showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999')}
+                style={{ zIndex: 1 }}
+              />
+              <Text style={[
+                styles.toggleText,
+                { color: showRecentlyViewed ? '#fff' : (isUIDarkMode ? '#666' : '#999') },
+                { zIndex: 1 }
+              ]}>
+                Recently Viewed
+              </Text>
+              <View style={[
+                styles.graceBadge,
+                {
+                  backgroundColor: showRecentlyViewed ? 'rgba(255, 255, 255, 0.25)' : (isUIDarkMode ? 'rgba(255, 107, 157, 0.15)' : 'rgba(255, 107, 157, 0.1)'),
+                  zIndex: 1
+                }
+              ]}>
+                <Text style={[
+                  styles.graceBadgeText,
+                  { color: showRecentlyViewed ? '#fff' : '#FF6B9D' }
+                ]}>
+                  6d
+                </Text>
+              </View>
+            </TouchableOpacity>
+        </Animated.View>
+      </TouchableOpacity>
 
       {/* Saved Blips Filter Indicator */}
       {showSavedBlips && (
@@ -2075,7 +2146,7 @@ export default function MapScreen() {
             }
           }
         }}
-        onCameraPress={() => router.push('/blip/record')}
+        onCameraPress={handleDropBlip}
         userAvatarUrl={userAvatar}
         username={username}
       />

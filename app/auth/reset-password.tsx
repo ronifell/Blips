@@ -76,9 +76,11 @@ export default function ResetPasswordScreen() {
           accessToken = queryParams.get('access_token') || '';
           refreshToken = queryParams.get('refresh_token') || '';
 
+          // URLSearchParams.get() already decodes URL encoding
           if (accessToken) {
             logger.log('🔐 [Reset Password] ✅ Successfully parsed tokens from query params');
             logger.log('🔐 [Reset Password]   Access token (first 20 chars):', accessToken.substring(0, 20) + '...');
+            logger.log('🔐 [Reset Password]   Access token length:', accessToken.length);
             logger.log('🔐 [Reset Password]   Refresh token (first 20 chars):', refreshToken ? refreshToken.substring(0, 20) + '...' : 'none');
             return { accessToken, refreshToken };
           }
@@ -99,12 +101,17 @@ export default function ResetPasswordScreen() {
         return;
       }
 
-      // Try to get tokens from route params first
+      // Try to get tokens from route params first (expo-router parses deep links automatically)
       let accessToken = params.access_token as string;
       let refreshToken = params.refresh_token as string;
 
+      logger.log('🔐 [Reset Password] Checking route params...');
+      logger.log('🔐 [Reset Password]   access_token from params:', accessToken ? `${accessToken.substring(0, 20)}... (length: ${accessToken.length})` : 'none');
+      logger.log('🔐 [Reset Password]   refresh_token from params:', refreshToken ? `${refreshToken.substring(0, 20)}... (length: ${refreshToken.length})` : 'none');
+
       // If not in route params, try parsing from URL
       if (!accessToken && url) {
+        logger.log('🔐 [Reset Password] No tokens in params, trying to parse URL...');
         const tokens = parseTokensFromURL(url);
         if (tokens) {
           accessToken = tokens.accessToken;
@@ -117,41 +124,65 @@ export default function ResetPasswordScreen() {
         logger.error('🔐 [Reset Password]   - Not in route params');
         logger.error('🔐 [Reset Password]   - Not in URL hash fragment');
         logger.error('🔐 [Reset Password]   - Not in URL query params');
+        logger.error('🔐 [Reset Password] URL received:', url || 'null');
+        logger.error('🔐 [Reset Password] Route params:', JSON.stringify(params));
 
         if (isMounted) {
-          setSessionError('Invalid reset link. Please request a new password reset.');
+          // Add debugging info to error message (temporary - remove in production)
+          const debugInfo = `\n\nDebug:\nURL: ${url || 'none'}\nParams: ${JSON.stringify(params).substring(0, 100)}`;
+          setSessionError('Invalid reset link. Please request a new password reset.' + debugInfo);
           setIsEstablishingSession(false);
         }
         return;
       }
 
-      logger.log('🔐 [Reset Password] 🔄 Exchanging tokens for session...');
+      logger.log('🔐 [Reset Password] 🔄 Establishing session with tokens...');
+      logger.log('🔐 [Reset Password] Token info:');
+      logger.log('🔐 [Reset Password]   Access token length:', accessToken.length);
+      logger.log('🔐 [Reset Password]   Refresh token:', refreshToken ? 'present' : 'missing');
+      logger.log('🔐 [Reset Password]   Type:', type);
+
       try {
+        // Use setSession() which is the correct method for password recovery tokens
+        // These are JWT access tokens, not OTP codes
+        logger.log('🔐 [Reset Password] Calling supabase.auth.setSession()...');
+
         const { data, error } = await supabase.auth.setSession({
           access_token: accessToken,
           refresh_token: refreshToken || '',
         });
 
         if (!isMounted) {
-          logger.log('🔐 [Reset Password] Component unmounted during token exchange, aborting');
+          logger.log('🔐 [Reset Password] Component unmounted during session setup, aborting');
           return;
         }
 
         if (error) {
-          logger.error('🔐 [Reset Password] ❌ Token exchange error:', error.message);
+          logger.error('🔐 [Reset Password] ❌ Session error:', error.message);
           logger.error('🔐 [Reset Password] Error details:', JSON.stringify(error));
-          setSessionError('Your reset link has expired or is invalid.');
+
+          // Add debugging info to error message
+          const debugInfo = `\n\nDebug:\nError: ${error.message}\nToken length: ${accessToken.length}\nHas refresh: ${!!refreshToken}`;
+          setSessionError('Your reset link has expired or is invalid.' + debugInfo);
           setSessionReady(false);
-        } else {
+        } else if (data.session) {
           logger.log('🔐 [Reset Password] ✅ SUCCESS! Session established');
-          logger.log('🔐 [Reset Password] User ID:', data.session?.user?.id);
+          logger.log('🔐 [Reset Password] User ID:', data.session.user.id);
+          logger.log('🔐 [Reset Password] User email:', data.session.user.email);
           setSessionReady(true);
           setSessionError(null);
+        } else {
+          logger.error('🔐 [Reset Password] ❌ No session returned');
+          setSessionError('Failed to establish session. Please try again.');
+          setSessionReady(false);
         }
       } catch (error: any) {
-        logger.error('🔐 [Reset Password] ❌ Token exchange exception:', error.message);
+        logger.error('🔐 [Reset Password] ❌ Exception during session setup:', error.message);
+        logger.error('🔐 [Reset Password] Stack:', error.stack);
+
         if (isMounted) {
-          setSessionError('Failed to verify reset link. Please try again.');
+          const debugInfo = `\n\nDebug:\nException: ${error.message}\nToken length: ${accessToken.length}`;
+          setSessionError('An error occurred. Please try again.' + debugInfo);
           setSessionReady(false);
         }
       } finally {
@@ -246,6 +277,12 @@ export default function ResetPasswordScreen() {
       }
 
       logger.log('🔐 [Reset Password] Password updated successfully');
+
+      // CRITICAL: Sign out completely before redirecting to login
+      // This prevents the broken session state
+      logger.log('🔐 [Reset Password] Signing out to clear session...');
+      await supabase.auth.signOut();
+      logger.log('🔐 [Reset Password] Session cleared');
 
       Alert.alert(
         'Success!',

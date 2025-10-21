@@ -44,7 +44,8 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     storage: AsyncStorage,
     autoRefreshToken: true,
     persistSession: true,
-    detectSessionInUrl: false,
+    detectSessionInUrl: true, // CHANGED: Enable automatic URL detection for password reset
+    // For mobile deep links, Supabase needs to detect and process auth tokens from URLs
   },
   // Temporarily removed custom fetch wrapper to debug promise resolution issue
   // global: {

@@ -32,12 +32,22 @@ export default function RecordScreen() {
   const [capturedLocation, setCapturedLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  // New camera features
+  const [flashMode, setFlashMode] = useState<'off' | 'on' | 'auto' | 'torch'>('off');
+  const [showGrid, setShowGrid] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [exposure, setExposure] = useState(0);
+  const [countdown, setCountdown] = useState(0); // 0 = off, 3, 5, or 10 seconds
+  const [isCountingDown, setIsCountingDown] = useState(false);
+  const [countdownValue, setCountdownValue] = useState(0);
+  const [showFlipFeedback, setShowFlipFeedback] = useState(false);
   const cameraRef = useRef<CameraView>(null);
   const videoRef = useRef<Video>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const isRecordingRef = useRef(false);
   const startY = useRef(0);
   const lastTap = useRef<number>(0);
+  const countdownTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // Request camera and microphone permissions immediately on mount
   useEffect(() => {
@@ -93,13 +103,6 @@ export default function RecordScreen() {
         return;
       }
 
-      // Heavy haptic feedback when starting recording
-      try {
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-      } catch (error) {
-        // Haptics may not be available on all devices
-      }
-
       // Check available storage before recording
       const fileSystemInfo = await FileSystem.getFreeDiskStorageAsync();
       const freeSpaceMB = fileSystemInfo / (1024 * 1024);
@@ -110,6 +113,44 @@ export default function RecordScreen() {
           `You need at least 50MB of free space to record a video. You have ${freeSpaceMB.toFixed(1)}MB available.`
         );
         return;
+      }
+
+      // If countdown is enabled, show countdown first
+      if (countdown > 0) {
+        setIsCountingDown(true);
+        setCountdownValue(countdown);
+
+        // Heavy haptic feedback when countdown starts
+        try {
+          await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+        } catch (error) {
+          // Haptics may not be available on all devices
+        }
+
+        // Countdown timer - use simple intervals and wait for duration
+        let currentCount = countdown;
+        for (let i = countdown; i > 0; i--) {
+          setCountdownValue(i);
+
+          // Light haptic for each countdown tick (except the first which had heavy haptic)
+          if (i < countdown) {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          }
+
+          // Wait 1 second before next tick
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+        }
+
+        // Countdown finished
+        setIsCountingDown(false);
+        setCountdownValue(0);
+      }
+
+      // Heavy haptic feedback when starting recording
+      try {
+        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+      } catch (error) {
+        // Haptics may not be available on all devices
       }
 
       // CAPTURE LOCATION AS SOON AS RECORDING STARTS
@@ -145,10 +186,21 @@ export default function RecordScreen() {
         });
       }, 1000);
 
-      const video = await cameraRef.current.recordAsync({
+      // Only pass mute parameter when true to avoid potential issues with false values
+      // NOTE: The mute parameter has had reliability issues in various expo-camera versions
+      // If muting still doesn't work, this may be a limitation of expo-camera on certain devices
+      const recordingOptions: any = {
         maxDuration: maxDuration,
-        mute: false,
-      });
+      };
+
+      if (isMuted) {
+        recordingOptions.mute = true;
+        logger.log('🔇 [Record] Starting muted recording (mute: true)');
+      } else {
+        logger.log('🎤 [Record] Starting recording with audio (no mute parameter)');
+      }
+
+      const video = await cameraRef.current.recordAsync(recordingOptions);
 
       if (video && video.uri) {
         setVideoUri(video.uri);
@@ -186,6 +238,8 @@ export default function RecordScreen() {
       setIsRecording(false);
       setRecordingTime(0);
       setVideoUri(null);
+      setIsCountingDown(false);
+      setCountdownValue(0);
 
       if (timerRef.current) {
         clearInterval(timerRef.current);
@@ -236,17 +290,70 @@ export default function RecordScreen() {
     setZoom(zoomLevel);
   };
 
-  const handleScreenDoubleTap = () => {
+  const handleScreenDoubleTap = async () => {
     const now = Date.now();
-    const DOUBLE_TAP_DELAY = 300;
+    const DOUBLE_TAP_DELAY = 500;
 
     if (now - lastTap.current < DOUBLE_TAP_DELAY && isRecordingRef.current) {
       // Flip camera while recording
+      try {
+        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      } catch (error) {
+        // Haptics may not be available on all devices
+      }
+
       setFacing(current => (current === 'back' ? 'front' : 'back'));
+      setShowFlipFeedback(true);
+
+      // Hide flip feedback after 500ms
+      setTimeout(() => setShowFlipFeedback(false), 500);
+
       lastTap.current = 0;
     } else {
       lastTap.current = now;
     }
+  };
+
+  // Flash/Torch toggle handler
+  const toggleFlash = async () => {
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    const modes: ('off' | 'on' | 'auto' | 'torch')[] = ['off', 'on', 'auto', 'torch'];
+    const currentIndex = modes.indexOf(flashMode);
+    setFlashMode(modes[(currentIndex + 1) % modes.length]);
+  };
+
+  // Mute audio toggle handler
+  const toggleMute = async () => {
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    setIsMuted(!isMuted);
+  };
+
+  // Countdown timer toggle handler
+  const handleCountdownToggle = async () => {
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    const timers = [0, 3, 5, 10];
+    const currentIndex = timers.indexOf(countdown);
+    setCountdown(timers[(currentIndex + 1) % timers.length]);
+  };
+
+  // Exposure control handler
+  const handleExposureChange = (value: number) => {
+    setExposure(value);
   };
 
   useEffect(() => {
@@ -626,7 +733,14 @@ export default function RecordScreen() {
         mode="video"
         facing={facing}
         zoom={zoom}
+        flash={flashMode}
+        enableTorch={flashMode === 'torch'}
       />
+
+      {/* Front Camera Flash Overlay - Software flash for front camera */}
+      {facing === 'front' && flashMode !== 'off' && (
+        <View style={styles.frontFlashOverlay} pointerEvents="none" />
+      )}
 
       <View style={styles.touchBlocker} pointerEvents="box-none">
         <TouchableOpacity
@@ -676,6 +790,72 @@ export default function RecordScreen() {
         >
           <Text style={styles.flipButtonText}>🔄</Text>
         </TouchableOpacity>
+
+        {/* Camera Feature Controls - Left Side */}
+        <View style={styles.featureControls}>
+          {/* Flash/Torch Toggle */}
+          <TouchableOpacity
+            style={[styles.featureButton, flashMode !== 'off' && styles.featureButtonActive]}
+            onPress={toggleFlash}
+          >
+            <Ionicons
+              name={
+                flashMode === 'torch' ? 'flashlight' :
+                flashMode === 'on' ? 'flash' :
+                flashMode === 'auto' ? 'flash-outline' :
+                'flash-off'
+              }
+              size={20}
+              color={flashMode !== 'off' ? '#FFD700' : '#fff'}
+            />
+            {flashMode !== 'off' && (
+              <Text style={styles.featureButtonLabel}>
+                {flashMode === 'torch' ? 'ON' : flashMode.toUpperCase()}
+              </Text>
+            )}
+          </TouchableOpacity>
+
+          {/* Mute Toggle */}
+          <TouchableOpacity
+            style={[styles.featureButton, isMuted && styles.featureButtonActive]}
+            onPress={toggleMute}
+          >
+            <Ionicons
+              name={isMuted ? 'mic-off' : 'mic'}
+              size={20}
+              color={isMuted ? '#FF3B30' : '#fff'}
+            />
+          </TouchableOpacity>
+
+          {/* Countdown Timer Toggle */}
+          <TouchableOpacity
+            style={[styles.featureButton, countdown > 0 && styles.featureButtonActive]}
+            onPress={handleCountdownToggle}
+          >
+            <Ionicons
+              name="timer-outline"
+              size={20}
+              color={countdown > 0 ? '#34C759' : '#fff'}
+            />
+            {countdown > 0 && (
+              <Text style={styles.featureButtonLabel}>{countdown}s</Text>
+            )}
+          </TouchableOpacity>
+        </View>
+
+        {/* Countdown Display Overlay */}
+        {isCountingDown && (
+          <View style={styles.countdownOverlay}>
+            <Text style={styles.countdownText}>{countdownValue}</Text>
+          </View>
+        )}
+
+        {/* Camera Flip Feedback */}
+        {showFlipFeedback && (
+          <View style={styles.flipFeedback}>
+            <Text style={styles.flipFeedbackText}>🔄</Text>
+          </View>
+        )}
       </View>
     </View>
   );
@@ -707,6 +887,14 @@ const styles = StyleSheet.create({
   },
   camera: {
     flex: 1,
+  },
+  frontFlashOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.9)', // Bright white overlay for front flash
   },
   video: {
     flex: 1,
@@ -980,5 +1168,68 @@ const styles = StyleSheet.create({
   },
   categoryNameSelected: {
     fontWeight: '700',
+  },
+  // New camera feature control styles
+  featureControls: {
+    position: 'absolute',
+    left: 20,
+    top: 120,
+    gap: 12,
+  },
+  featureButton: {
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  featureButtonActive: {
+    borderColor: '#fff',
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+  },
+  featureButtonLabel: {
+    color: '#fff',
+    fontSize: 9,
+    fontWeight: 'bold',
+    marginTop: 2,
+    position: 'absolute',
+    bottom: 2,
+  },
+  countdownOverlay: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    transform: [{ translateX: -75 }, { translateY: -75 }],
+    width: 150,
+    height: 150,
+    borderRadius: 75,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 4,
+    borderColor: '#fff',
+  },
+  countdownText: {
+    color: '#fff',
+    fontSize: 80,
+    fontWeight: 'bold',
+  },
+  flipFeedback: {
+    position: 'absolute',
+    top: '50%',
+    left: '50%',
+    transform: [{ translateX: -50 }, { translateY: -50 }],
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  flipFeedbackText: {
+    fontSize: 50,
   },
 });

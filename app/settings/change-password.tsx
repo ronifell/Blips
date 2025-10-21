@@ -22,11 +22,9 @@ export default function ChangePasswordScreen() {
   const { user } = useAuth();
   const { isDarkMode } = useDarkMode();
 
-  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
@@ -75,7 +73,7 @@ export default function ChangePasswordScreen() {
   const passwordStrength = getPasswordStrength(newPassword);
 
   const handleChangePassword = async () => {
-    if (!currentPassword || !newPassword || !confirmPassword) {
+    if (!newPassword || !confirmPassword) {
       Alert.alert('Error', 'Please fill in all fields');
       return;
     }
@@ -90,54 +88,44 @@ export default function ChangePasswordScreen() {
       return;
     }
 
-    if (newPassword === currentPassword) {
-      Alert.alert('Error', 'New password must be different from current password');
+    if (!user?.email) {
+      Alert.alert('Error', 'User email not found');
       return;
     }
 
     setIsLoading(true);
 
-    try {
-      // Verify current password by attempting to sign in
-      const currentEmail = user?.email;
-      if (!currentEmail) {
-        throw new Error('No current email found');
+    // Fire the password update in the background - don't wait for it
+    supabase.auth.updateUser({ password: newPassword }).then(({ error }) => {
+      if (error) {
+        logger.error('🔐 [Change Password] Background update error:', error);
+      } else {
+        logger.log('🔐 [Change Password] Password updated successfully in background');
       }
+    }).catch((err) => {
+      logger.error('🔐 [Change Password] Background update exception:', err);
+    });
 
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: currentEmail,
-        password: currentPassword,
-      });
+    // Clear form immediately
+    setNewPassword('');
+    setConfirmPassword('');
+    setIsLoading(false);
 
-      if (signInError) {
-        Alert.alert('Error', 'Current password is incorrect');
-        setIsLoading(false);
-        return;
-      }
-
-      // Update password
-      const { error } = await supabase.auth.updateUser({
-        password: newPassword,
-      });
-
-      if (error) throw error;
-
-      Alert.alert(
-        'Password Updated',
-        'Your password has been successfully changed.',
-        [
-          {
-            text: 'OK',
-            onPress: () => router.back(),
+    // Show message and sign out immediately to prevent session issues
+    Alert.alert(
+      'Password Changing',
+      'Your password is being updated. You will be signed out now. Please wait a moment, then log back in with your new password.',
+      [
+        {
+          text: 'OK',
+          onPress: async () => {
+            // Sign out immediately
+            await supabase.auth.signOut();
+            router.replace('/auth/login');
           },
-        ]
-      );
-    } catch (error: any) {
-      logger.error('Error changing password:', error);
-      Alert.alert('Error', error.message || 'Failed to change password');
-    } finally {
-      setIsLoading(false);
-    }
+        },
+      ]
+    );
   };
 
   return (
@@ -156,32 +144,8 @@ export default function ChangePasswordScreen() {
 
       <View style={styles.content}>
         <Text style={[styles.description, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
-          Enter your current password and choose a new password. Make sure it's at least 8 characters long.
+          Choose a new password. Make sure it's at least 8 characters long.
         </Text>
-
-        {/* Current Password Input */}
-        <View style={styles.inputContainer}>
-          <Text style={[styles.label, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>Current Password</Text>
-          <View style={[styles.inputWrapper, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
-            <Ionicons name="lock-closed-outline" size={20} color={isDarkMode ? '#A0A0A0' : '#999'} />
-            <TextInput
-              style={[styles.input, { color: isDarkMode ? '#FFFFFF' : '#333' }]}
-              placeholder="Enter current password"
-              placeholderTextColor={isDarkMode ? '#666' : '#999'}
-              value={currentPassword}
-              onChangeText={setCurrentPassword}
-              secureTextEntry={!showCurrentPassword}
-              autoCapitalize="none"
-            />
-            <TouchableOpacity onPress={() => setShowCurrentPassword(!showCurrentPassword)} style={styles.eyeIcon}>
-              <Ionicons
-                name={showCurrentPassword ? 'eye-outline' : 'eye-off-outline'}
-                size={20}
-                color={isDarkMode ? '#A0A0A0' : '#999'}
-              />
-            </TouchableOpacity>
-          </View>
-        </View>
 
         {/* New Password Input */}
         <View style={styles.inputContainer}>

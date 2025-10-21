@@ -498,76 +498,105 @@ export default function ProfileScreen() {
         })();
       }
 
-      // Load categories with blip counts and privacy info
-      try {
-        const userCategories = await getUserCategoriesWithPrivacy(userId, currentUser?.id || null);
-        setCategories(userCategories);
+      // PERFORMANCE OPTIMIZATION: Load all remaining data in parallel
+      const parallelPromises: Promise<any>[] = [
+        // Load categories with blip counts and privacy info
+        getUserCategoriesWithPrivacy(userId, currentUser?.id || null)
+          .then(userCategories => {
+            setCategories(userCategories);
+            return userCategories;
+          })
+          .catch(categoryError => {
+            logger.error('Error loading categories:', categoryError);
+            return null;
+          }),
 
-        // If viewing own profile, load saved blips count
-        if (currentUser?.id === userId) {
-          const savedCount = await getSavedBlipsCount();
-          setSavedBlipsCount(savedCount);
-        }
-      } catch (categoryError) {
-        logger.error('Error loading categories:', categoryError);
-        // Don't fail the whole profile load if categories fail
-      }
-
-      // Load followers count
-      const { count: followersCount } = await supabase
-        .from('followers')
-        .select('*', { count: 'exact', head: true })
-        .eq('following_id', userId);
-
-      setFollowersCount(followersCount || 0);
-
-      // Load actual friends count using RPC function (bypasses RLS for public viewing)
-      const { data: friendsCount, error: friendsError } = await supabase
-        .rpc('get_friends_count', { target_user_id: userId });
-
-      if (friendsError) {
-        logger.error('❌ Error loading friends count:', friendsError);
-        setFriendsCount(0);
-      } else {
-        setFriendsCount(friendsCount || 0);
-      }
-
-      // Check if current user follows this profile
-      if (currentUser) {
-        const { data: followData } = await supabase
+        // Load followers count
+        supabase
           .from('followers')
-          .select('id')
-          .eq('follower_id', currentUser.id)
+          .select('*', { count: 'exact', head: true })
           .eq('following_id', userId)
-          .single();
+          .then(({ count }) => {
+            setFollowersCount(count || 0);
+            return count;
+          }),
 
-        setIsFollowing(!!followData);
+        // Load friends count
+        supabase
+          .rpc('get_friends_count', { target_user_id: userId })
+          .then(({ data: friendsCount, error: friendsError }) => {
+            if (friendsError) {
+              logger.error('❌ Error loading friends count:', friendsError);
+              setFriendsCount(0);
+            } else {
+              setFriendsCount(friendsCount || 0);
+            }
+            return friendsCount;
+          }),
+      ];
 
-        // Check if friend request was sent (pending)
-        const { data: friendRequestData } = await supabase
-          .from('friend_requests')
-          .select('id')
-          .eq('sender_id', currentUser.id)
-          .eq('receiver_id', userId)
-          .eq('status', 'pending')
-          .single();
-
-        setFriendRequestSent(!!friendRequestData);
-
-        // Check if they are already friends (accepted request from either direction)
-        const { data: acceptedFriendData } = await supabase
-          .from('friend_requests')
-          .select('id')
-          .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${userId}),and(sender_id.eq.${userId},receiver_id.eq.${currentUser.id})`)
-          .eq('status', 'accepted')
-          .maybeSingle();
-
-        setAreFriends(!!acceptedFriendData);
-
-        // Check if current user has blocked this profile
-        const blocked = await isUserBlocked(userId);
-        setIsBlocked(blocked);
+      // If viewing own profile, load saved blips count
+      if (currentUser?.id === userId) {
+        parallelPromises.push(
+          getSavedBlipsCount()
+            .then(savedCount => {
+              setSavedBlipsCount(savedCount);
+              return savedCount;
+            })
+        );
       }
+
+      // If logged in, check relationship status in parallel
+      if (currentUser) {
+        parallelPromises.push(
+          // Check if following
+          supabase
+            .from('followers')
+            .select('id')
+            .eq('follower_id', currentUser.id)
+            .eq('following_id', userId)
+            .single()
+            .then(({ data: followData }) => {
+              setIsFollowing(!!followData);
+              return followData;
+            }),
+
+          // Check if friend request sent
+          supabase
+            .from('friend_requests')
+            .select('id')
+            .eq('sender_id', currentUser.id)
+            .eq('receiver_id', userId)
+            .eq('status', 'pending')
+            .single()
+            .then(({ data: friendRequestData }) => {
+              setFriendRequestSent(!!friendRequestData);
+              return friendRequestData;
+            }),
+
+          // Check if already friends
+          supabase
+            .from('friend_requests')
+            .select('id')
+            .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${userId}),and(sender_id.eq.${userId},receiver_id.eq.${currentUser.id})`)
+            .eq('status', 'accepted')
+            .maybeSingle()
+            .then(({ data: acceptedFriendData }) => {
+              setAreFriends(!!acceptedFriendData);
+              return acceptedFriendData;
+            }),
+
+          // Check if blocked
+          isUserBlocked(userId)
+            .then(blocked => {
+              setIsBlocked(blocked);
+              return blocked;
+            })
+        );
+      }
+
+      // Wait for all parallel queries to complete
+      await Promise.all(parallelPromises);
 
       // CRITICAL FIX: Always set isLoading to false when done
       setIsLoading(false);

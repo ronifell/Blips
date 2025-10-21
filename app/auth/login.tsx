@@ -109,10 +109,14 @@ export default function LoginScreen() {
           logger.warn('🔐 [Login] User is banned');
           // Don't navigate - let _layout.tsx show the ban modal
           // The auth state change will trigger useBanCheck to show the modal
+          setIsLoading(false);
           return;
         }
 
-        logger.log('🔐 [Login] User is not banned, proceeding to app');
+        logger.log('🔐 [Login] User is not banned, login successful');
+        logger.log('🔐 [Login] Navigating to /tabs');
+
+        // Navigate to tabs after successful login
         router.replace('/tabs');
       }
     } catch (error: any) {

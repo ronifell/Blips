@@ -9,6 +9,7 @@ import {
   Alert,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { useDarkMode } from '../../lib/contexts/DarkModeContext';
@@ -89,12 +90,74 @@ export default function SettingsScreen() {
           text: 'Log Out',
           style: 'destructive',
           onPress: async () => {
+            logger.log('🚪 [Logout] Starting bulletproof logout...');
+
             try {
+              // Try to sign out from Supabase
+              logger.log('🚪 [Logout] Attempting Supabase signOut...');
               await supabase.auth.signOut();
-              router.replace('/auth/login');
+              logger.log('🚪 [Logout] Supabase signOut successful');
             } catch (error) {
-              logger.error('Error logging out:', error);
-              Alert.alert('Error', 'Failed to log out');
+              // Log the error but continue - we'll force logout anyway
+              logger.error('🚪 [Logout] Supabase signOut failed, but continuing with forced logout:', error);
+            }
+
+            try {
+              // Nuclear option: Clear all AsyncStorage to ensure clean state
+              logger.log('🚪 [Logout] Clearing AsyncStorage...');
+              await AsyncStorage.clear();
+              logger.log('🚪 [Logout] AsyncStorage cleared');
+            } catch (error) {
+              // Log but continue
+              logger.error('🚪 [Logout] AsyncStorage clear failed, but continuing:', error);
+            }
+
+            // ALWAYS navigate to login, regardless of what happened above
+            logger.log('🚪 [Logout] Navigating to login screen');
+            router.replace('/auth/login');
+            logger.log('🚪 [Logout] Logout complete');
+          },
+        },
+      ]
+    );
+  };
+
+  const handleResetPassword = async () => {
+    if (!user?.email) {
+      Alert.alert('Error', 'User email not found');
+      return;
+    }
+
+    Alert.alert(
+      'Reset Password',
+      'We will send a password reset link to your email. You will be able to set a new password from there.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Send Email',
+          onPress: async () => {
+            try {
+              logger.log('🔐 [Password Reset] Sending password reset email...');
+
+              const { error } = await supabase.auth.resetPasswordForEmail(user.email, {
+                redirectTo: 'https://blipsdigital.com/reset-password',
+              });
+
+              if (error) {
+                logger.error('🔐 [Password Reset] Error:', error);
+                Alert.alert('Error', error.message);
+                return;
+              }
+
+              logger.log('🔐 [Password Reset] Email sent successfully');
+              Alert.alert(
+                'Check Your Email',
+                'We sent you a password reset link. Please check your email and click the link to reset your password.',
+                [{ text: 'OK' }]
+              );
+            } catch (error: any) {
+              logger.error('🔐 [Password Reset] Unexpected error:', error);
+              Alert.alert('Error', error.message || 'An unexpected error occurred');
             }
           },
         },
@@ -210,14 +273,14 @@ export default function SettingsScreen() {
 
             <TouchableOpacity
               style={styles.settingItem}
-              onPress={() => router.push('/settings/change-password')}
+              onPress={handleResetPassword}
             >
               <View style={styles.settingLeft}>
                 <Ionicons name="lock-closed-outline" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
                 <View style={styles.settingTextContainer}>
                   <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Password</Text>
                   <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
-                    Change your password
+                    Reset via email
                   </Text>
                 </View>
               </View>
