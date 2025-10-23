@@ -31,11 +31,13 @@ import { getBlipLikes, getSavedBlipsCount, getSavedBlips } from '../../lib/servi
 import { getOrCreateConversation } from '../../lib/services/messages';
 import { getBlipCommentCount } from '../../lib/services/comments';
 import { logger } from '@/lib/utils/logger';
-import { getUserCategoriesWithCounts, getUserCategoriesWithPrivacy, createCategory, deleteCategory, assignBlipToCategory } from '../../services/categoryService';
+import { getUserCategoriesWithCounts, getUserCategoriesWithPrivacy, createCategory, updateCategory, deleteCategory, assignBlipToCategory } from '../../services/categoryService';
 import { CategoryWithBlipCount } from '../../types/category';
 import CategoryCard from '../../components/CategoryCard';
+import CategoryCardRedesigned from '../../components/CategoryCardRedesigned';
 import * as Haptics from 'expo-haptics';
 import { isUserBlocked, blockUser, unblockUser, isBlockedBy } from '../../lib/services/blocks';
+import { CATEGORY_COLORS, getCategoryGradient } from '../../lib/constants/categoryColors';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 48) / 2;
@@ -106,10 +108,11 @@ function BlipCard({ blip, isOwnProfile }: { blip: UserBlip; isOwnProfile: boolea
           videoUrl: blip.video_url,
           userId: blip.user_id,
           username: blip.username,
-          blipLatitude: blip.latitude,
-          blipLongitude: blip.longitude,
+          blipLatitude: String(blip.latitude),
+          blipLongitude: String(blip.longitude),
           distance: '0',
-          viewCount: blip.views_count || 0,
+          viewCount: String(blip.views_count || 0),
+          createdAt: blip.created_at,
         },
       });
       return;
@@ -309,10 +312,13 @@ export default function ProfileScreen() {
   // Category management modal states
   const [showAddCategoryModal, setShowAddCategoryModal] = useState(false);
   const [showDeleteCategoryModal, setShowDeleteCategoryModal] = useState(false);
+  const [showEditCategoryModal, setShowEditCategoryModal] = useState(false);
   const [categoryToDelete, setCategoryToDelete] = useState<CategoryWithBlipCount | null>(null);
+  const [categoryToEdit, setCategoryToEdit] = useState<CategoryWithBlipCount | null>(null);
+  const [editCategoryName, setEditCategoryName] = useState('');
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryIcon, setNewCategoryIcon] = useState('📁');
-  const [newCategoryColor, setNewCategoryColor] = useState('#2DD4BF');
+  const [newCategoryColor, setNewCategoryColor] = useState(CATEGORY_COLORS[0].primary);
   const [customHexInput, setCustomHexInput] = useState('');
 
   // Report modal state
@@ -1122,9 +1128,12 @@ export default function ProfileScreen() {
       await loadProfileData();
 
       Alert.alert('Success', 'Profile picture updated!');
-    } catch (error) {
+    } catch (error: any) {
       logger.error('Error uploading avatar:', error);
-      Alert.alert('Error', 'Failed to update profile picture. Please try again.');
+
+      // Show detailed error message to help users understand what went wrong
+      const errorMessage = error?.message || 'Failed to update profile picture. Please try again.';
+      Alert.alert('Upload Failed', errorMessage);
     }
   };
 
@@ -1174,7 +1183,7 @@ export default function ProfileScreen() {
       // Reset form and close modal
       setNewCategoryName('');
       setNewCategoryIcon('📁');
-      setNewCategoryColor('#2DD4BF');
+      setNewCategoryColor(CATEGORY_COLORS[0].primary);
       setCustomHexInput('');
       setShowAddCategoryModal(false);
 
@@ -1231,6 +1240,52 @@ export default function ProfileScreen() {
     }
   };
 
+  const handleEditCategory = async () => {
+    if (!currentUser || !categoryToEdit) return;
+
+    // Validate category name
+    const trimmedName = editCategoryName.trim();
+    if (!trimmedName) {
+      Alert.alert('Error', 'Category name cannot be empty.');
+      return;
+    }
+
+    // Check if name is "General" (reserved)
+    if (trimmedName.toLowerCase() === 'general' && categoryToEdit.name.toLowerCase() !== 'general') {
+      Alert.alert('Error', '"General" is a reserved category name.');
+      return;
+    }
+
+    // Check for duplicate names (excluding current category)
+    const duplicateCategory = categories.find(
+      cat => cat.name.toLowerCase() === trimmedName.toLowerCase() && cat.id !== categoryToEdit.id
+    );
+    if (duplicateCategory) {
+      Alert.alert('Error', 'A category with this name already exists.');
+      return;
+    }
+
+    try {
+      // Update the category
+      await updateCategory(categoryToEdit.id, { name: trimmedName });
+
+      // Reload categories
+      const userCategories = await getUserCategoriesWithCounts(currentUser.id);
+      setCategories(userCategories);
+
+      // Close modal and reset state
+      setShowEditCategoryModal(false);
+      setCategoryToEdit(null);
+      setEditCategoryName('');
+
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert('Success', 'Category renamed successfully.');
+    } catch (error) {
+      logger.error('Error editing category:', error);
+      Alert.alert('Error', 'Failed to rename category. Please try again.');
+    }
+  };
+
   const handleCategoryPress = async (category: CategoryWithBlipCount) => {
     try {
       await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -1277,12 +1332,18 @@ export default function ProfileScreen() {
     if (Platform.OS === 'ios') {
       ActionSheetIOS.showActionSheetWithOptions(
         {
-          options: ['Cancel', 'Delete Category'],
-          destructiveButtonIndex: 1,
+          options: ['Cancel', 'Edit Category', 'Delete Category'],
+          destructiveButtonIndex: 2,
           cancelButtonIndex: 0,
         },
         (buttonIndex) => {
           if (buttonIndex === 1) {
+            // Edit Category
+            setCategoryToEdit(category);
+            setEditCategoryName(category.name);
+            setShowEditCategoryModal(true);
+          } else if (buttonIndex === 2) {
+            // Delete Category
             setCategoryToDelete(category);
             setShowDeleteCategoryModal(true);
           }
@@ -1290,12 +1351,20 @@ export default function ProfileScreen() {
       );
     } else {
       Alert.alert(
-        'Delete Category',
-        `Are you sure you want to delete "${category.name}"? All blips will be moved to General.`,
+        'Category Options',
+        `What would you like to do with "${category.name}"?`,
         [
           { text: 'Cancel', style: 'cancel' },
           {
-            text: 'Delete',
+            text: 'Edit Category',
+            onPress: () => {
+              setCategoryToEdit(category);
+              setEditCategoryName(category.name);
+              setShowEditCategoryModal(true);
+            },
+          },
+          {
+            text: 'Delete Category',
             style: 'destructive',
             onPress: () => {
               setCategoryToDelete(category);
@@ -1349,20 +1418,20 @@ export default function ProfileScreen() {
   // Show blocked profile state
   if (isProfileBlocked) {
     return (
-      <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
-        <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+      <View style={styles.container}>
+        <View style={styles.header}>
           <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-            <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
+            <Text style={styles.backIcon}>←</Text>
           </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Profile</Text>
+          <Text style={styles.headerTitle}>Profile</Text>
           <View style={styles.menuButton} />
         </View>
         <View style={styles.loadingContainer}>
           <Text style={{ fontSize: 48, marginBottom: 16 }}>🚫</Text>
-          <Text style={[styles.loadingText, { color: isDarkMode ? '#E0E0E0' : '#333', fontSize: 18, fontWeight: '600' }]}>
+          <Text style={[styles.loadingText, { fontSize: 18, fontWeight: '600' }]}>
             Profile Not Available
           </Text>
-          <Text style={[styles.loadingText, { color: isDarkMode ? '#A0A0A0' : '#666', marginTop: 8, textAlign: 'center', paddingHorizontal: 32 }]}>
+          <Text style={[styles.loadingText, { marginTop: 8, textAlign: 'center', paddingHorizontal: 32 }]}>
             This profile cannot be viewed due to blocking restrictions.
           </Text>
         </View>
@@ -1372,17 +1441,17 @@ export default function ProfileScreen() {
 
   if (isLoading) {
     return (
-      <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
-        <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+      <View style={styles.container}>
+        <View style={styles.header}>
           <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-            <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
+            <Text style={styles.backIcon}>←</Text>
           </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Profile</Text>
+          <Text style={styles.headerTitle}>Profile</Text>
           <View style={styles.menuButton} />
         </View>
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color="#FF6B9D" />
-          <Text style={[styles.loadingText, { color: isDarkMode ? '#E0E0E0' : '#333' }]}>
+          <Text style={styles.loadingText}>
             Loading profile...
           </Text>
         </View>
@@ -1393,22 +1462,26 @@ export default function ProfileScreen() {
   // Show error state with retry option
   if (loadError || !profile) {
     return (
-      <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
-        <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+      <View style={styles.container}>
+        <View style={styles.header}>
           <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-            <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
+            <Text style={styles.backIcon}>←</Text>
           </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Profile</Text>
+          <Text style={styles.headerTitle}>Profile</Text>
           <View style={styles.menuButton} />
         </View>
         <View style={styles.errorContainer}>
           <Text style={styles.errorIcon}>⚠️</Text>
-          <Text style={[styles.errorText, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+          <Text style={styles.errorText}>
             {loadError || 'Profile not found'}
           </Text>
           <TouchableOpacity
             style={styles.retryButton}
-            onPress={() => loadProfileData()}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+              loadProfileData();
+            }}
+            activeOpacity={0.8}
           >
             <Text style={styles.retryButtonText}>Retry</Text>
           </TouchableOpacity>
@@ -1448,48 +1521,97 @@ export default function ProfileScreen() {
     return (
     <>
       {/* Profile Info */}
-      <View style={[styles.profileSection, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+      <View style={styles.profileSection}>
+        {/* Premium Gradient Header Background with Multi-Layer Effects */}
+        <LinearGradient
+          colors={['#FF6B9D', '#C44FB3', '#8B5CF6', '#0A0A0A']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1.5 }}
+          style={styles.profileHeaderGradient}
+        >
+          {/* Gradient Overlay for Depth */}
+          <LinearGradient
+            colors={['rgba(255, 107, 157, 0.3)', 'transparent', 'rgba(139, 92, 246, 0.2)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.profileHeaderOverlay}
+          />
+        </LinearGradient>
+
+        {/* Top Accent Bar with Glow */}
+        <View style={styles.profileHeaderAccent} />
           <View style={styles.statsRow}>
             {canViewStats ? (
-              <TouchableOpacity style={styles.statItem}>
-                <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+              <TouchableOpacity
+                style={styles.statItem}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                }}
+              >
+                <Text style={styles.statNumber}>
                   {formatCount(followersCount)}
                 </Text>
-                <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Followers</Text>
+                <Text style={styles.statLabel}>Followers</Text>
               </TouchableOpacity>
             ) : (
               <View style={styles.statItem}>
-                <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                <Text style={styles.statNumber}>
                   {formatCount(followersCount)}
                 </Text>
-                <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Followers</Text>
+                <Text style={styles.statLabel}>Followers</Text>
               </View>
             )}
 
             <View style={styles.avatarContainer}>
+              {/* Multi-Layer Glow Effects */}
+              <View style={styles.avatarGlowOuter} />
+              <View style={styles.avatarGlowMiddle} />
+              <View style={styles.avatarGlowInner} />
+
               <View style={styles.avatar}>
                 {profile.avatar_url ? (
                   <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} />
                 ) : (
-                  <Text style={styles.avatarPlaceholder}>
-                    {profile.display_name?.charAt(0).toUpperCase() || profile.username.charAt(0).toUpperCase()}
-                  </Text>
+                  <LinearGradient
+                    colors={['#FF6B9D', '#C44FB3', '#FFA06B']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.avatarPlaceholderGradient}
+                  >
+                    <Text style={styles.avatarPlaceholder}>
+                      {profile.display_name?.charAt(0).toUpperCase() || profile.username.charAt(0).toUpperCase()}
+                    </Text>
+                  </LinearGradient>
                 )}
               </View>
 
-              {/* Verified badge - only show for verified users */}
+              {/* Verified badge with enhanced glow - only show for verified users */}
               {profile.is_verified && (
                 <View style={styles.verifiedBadge}>
-                  <Text style={styles.verifiedIcon}>✓</Text>
+                  <View style={styles.verifiedBadgeGlow} />
+                  <View style={styles.verifiedBadgeGlowPulse} />
+                  <LinearGradient
+                    colors={['#5B7FFF', '#4A6FEE']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.verifiedBadgeInner}
+                  >
+                    <Text style={styles.verifiedIcon}>✓</Text>
+                  </LinearGradient>
                 </View>
               )}
 
               {/* Edit button - only show on own profile */}
               {isOwnProfile && (
                 <TouchableOpacity style={styles.editAvatarButton} onPress={handleEditAvatar}>
-                  <View style={styles.editIconContainer}>
+                  <LinearGradient
+                    colors={['#FF6B9D', '#FFA06B']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.editIconContainer}
+                  >
                     <Text style={styles.editAvatarIcon}>✎</Text>
-                  </View>
+                  </LinearGradient>
                 </TouchableOpacity>
               )}
             </View>
@@ -1497,50 +1619,66 @@ export default function ProfileScreen() {
             {canViewStats ? (
               <TouchableOpacity
                 style={styles.statItem}
-                onPress={() => router.push({
-                  pathname: '/friends-list',
-                  params: { userId: userId }
-                })}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  router.push({
+                    pathname: '/friends-list',
+                    params: { userId: userId }
+                  });
+                }}
               >
-                <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                <Text style={styles.statNumber}>
                   {formatCount(friendsCount)}
                 </Text>
-                <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Friends</Text>
+                <Text style={styles.statLabel}>Friends</Text>
               </TouchableOpacity>
             ) : (
               <View style={styles.statItem}>
-                <Text style={[styles.statNumber, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                <Text style={styles.statNumber}>
                   {formatCount(friendsCount)}
                 </Text>
-                <Text style={[styles.statLabel, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>Friends</Text>
+                <Text style={styles.statLabel}>Friends</Text>
               </View>
             )}
           </View>
 
-          <Text style={[styles.displayName, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+          <Text style={styles.displayName}>
             {profile.display_name || profile.username}
           </Text>
 
           {profile.location && (
             <View style={styles.locationRow}>
-              <Text style={styles.locationIcon}>📍</Text>
-              <Text style={[styles.locationText, { color: isDarkMode ? '#A0A0A0' : '#777' }]}>
-                {profile.location}
-              </Text>
+              <LinearGradient
+                colors={['rgba(255, 107, 157, 0.2)', 'rgba(139, 92, 246, 0.15)']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.locationGradientBg}
+              >
+                <View style={styles.locationIconContainer}>
+                  <LinearGradient
+                    colors={['#FF6B9D', '#C44FB3']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.locationIconGradient}
+                  >
+                    <Text style={styles.locationIcon}>📍</Text>
+                  </LinearGradient>
+                </View>
+                <Text style={styles.locationText}>
+                  {profile.location}
+                </Text>
+              </LinearGradient>
             </View>
           )}
 
           {profile.bio && (
-            <Text style={[styles.bio, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>{profile.bio}</Text>
+            <Text style={styles.bio}>{profile.bio}</Text>
           )}
 
           {/* Total Blips Stat */}
-          <View style={[
-            styles.totalBlipsContainer,
-            { backgroundColor: isDarkMode ? '#1A1A1A' : '#F8F8F8' }
-          ]}>
+          <View style={styles.totalBlipsContainer}>
             <Text style={styles.totalBlipsNumber}>{formatCount(blips.length)}</Text>
-            <Text style={[styles.totalBlipsLabel, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+            <Text style={styles.totalBlipsLabel}>
               Total Blips
             </Text>
           </View>
@@ -1548,7 +1686,14 @@ export default function ProfileScreen() {
           {/* Action Buttons */}
           {!isOwnProfile && (
             <View style={styles.actionButtons}>
-              <TouchableOpacity onPress={handleFollow} style={styles.followButtonWrapper}>
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                  handleFollow();
+                }}
+                style={styles.followButtonWrapper}
+                activeOpacity={0.8}
+              >
                 <LinearGradient
                   colors={isFollowing ? ['#888', '#666'] : ['#FF6B9D', '#FFA06B']}
                   start={{ x: 0, y: 0 }}
@@ -1567,7 +1712,11 @@ export default function ProfileScreen() {
                   styles.addFriendButton,
                   (friendRequestSent || areFriends) && styles.addFriendButtonRequested
                 ]}
-                onPress={handleAddFriend}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                  handleAddFriend();
+                }}
+                activeOpacity={0.7}
               >
                 <Text style={styles.addFriendIcon}>👥</Text>
                 <Text style={[
@@ -1581,7 +1730,14 @@ export default function ProfileScreen() {
           )}
 
           {!isOwnProfile && (
-            <TouchableOpacity style={styles.messageButton} onPress={handleMessage}>
+            <TouchableOpacity
+              style={styles.messageButton}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                handleMessage();
+              }}
+              activeOpacity={0.7}
+            >
               <Text style={styles.messageIcon}>💬</Text>
               <Text style={styles.messageText}>Message</Text>
             </TouchableOpacity>
@@ -1590,39 +1746,71 @@ export default function ProfileScreen() {
 
       {/* Categories Section - only show if profile is not private or viewer is friends */}
       {canViewStats && (categories.length > 0 || (isOwnProfile && savedBlipsCount > 0)) && (
-        <View style={[styles.categoriesSection, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
+        <View style={styles.categoriesSection}>
           <View style={styles.categoriesHeader}>
-            <Text style={[styles.categoriesTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
-              Categories
-            </Text>
+            <View style={styles.categoriesTitleWrapper}>
+              {/* Glowing Vertical Accent Bar */}
+              <LinearGradient
+                colors={['#FF6B9D', '#C44FB3', '#8B5CF6']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 0, y: 1 }}
+                style={styles.categoriesIconAccent}
+              />
+              <Text style={styles.categoriesTitle}>
+                Categories
+              </Text>
+              {/* Active Filter Indicator Dot */}
+              {selectedCategoryFilter && (
+                <View style={styles.categoryActiveDot} />
+              )}
+            </View>
             {isOwnProfile && (
               <TouchableOpacity
                 style={styles.addCategoryButton}
                 onPress={() => setShowAddCategoryModal(true)}
               >
-                <Text style={styles.addCategoryIcon}>+</Text>
+                <LinearGradient
+                  colors={['#FF6B9D', '#FFA06B']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.addCategoryButtonGradient}
+                >
+                  <Text style={styles.addCategoryIcon}>+</Text>
+                </LinearGradient>
               </TouchableOpacity>
             )}
           </View>
 
           {/* Show active filter indicator */}
           {selectedCategoryFilter && (
-            <View style={[
-              styles.categoryFilterIndicator,
-              { backgroundColor: isDarkMode ? '#1A1A1A' : '#F0F0F0' }
-            ]}>
-              <Text style={[styles.categoryFilterText, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
-                Showing: {selectedCategoryFilter === 'SAVED_BLIPS' ? 'Saved Blips' : categories.find(c => c.id === selectedCategoryFilter)?.name || 'Category'}
-              </Text>
-              <TouchableOpacity
-                style={styles.categoryFilterClear}
-                onPress={() => {
-                  setSelectedCategoryFilter(null);
-                  setSavedBlips([]);
-                }}
+            <View style={styles.categoryFilterIndicator}>
+              <LinearGradient
+                colors={['rgba(139, 92, 246, 0.3)', 'rgba(255, 107, 157, 0.2)']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={styles.categoryFilterGradient}
               >
-                <Text style={styles.categoryFilterClearText}>Clear</Text>
-              </TouchableOpacity>
+                <View style={styles.categoryFilterDot} />
+                <Text style={styles.categoryFilterText}>
+                  Showing: {selectedCategoryFilter === 'SAVED_BLIPS' ? 'Saved Blips' : categories.find(c => c.id === selectedCategoryFilter)?.name || 'Category'}
+                </Text>
+                <TouchableOpacity
+                  style={styles.categoryFilterClear}
+                  onPress={() => {
+                    setSelectedCategoryFilter(null);
+                    setSavedBlips([]);
+                  }}
+                >
+                  <LinearGradient
+                    colors={['#FF6B9D', '#FFA06B']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 0 }}
+                    style={styles.categoryFilterClearGradient}
+                  >
+                    <Text style={styles.categoryFilterClearText}>Clear</Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              </LinearGradient>
             </View>
           )}
 
@@ -1651,23 +1839,24 @@ export default function ProfileScreen() {
                   selectedCategoryFilter === 'SAVED_BLIPS' && styles.categoryCardActive
                 ]}
               >
-                <CategoryCard
+                <CategoryCardRedesigned
                   category={{
                     id: 'SAVED_BLIPS',
                     user_id: userId,
                     name: 'Saved Blips',
-                    color: '#9B59B6',
+                    color: CATEGORY_COLORS[8].primary, // Plum color for saved blips
                     icon: '🔖',
                     order_index: -1,
                     created_at: new Date().toISOString(),
                     updated_at: new Date().toISOString(),
                     blip_count: savedBlipsCount,
                   }}
+                  index={0}
                   onPress={() => handleCategoryPress({
                     id: 'SAVED_BLIPS',
                     user_id: userId,
                     name: 'Saved Blips',
-                    color: '#9B59B6',
+                    color: CATEGORY_COLORS[8].primary, // Plum color for saved blips
                     icon: '🔖',
                     order_index: -1,
                     created_at: new Date().toISOString(),
@@ -1689,7 +1878,8 @@ export default function ProfileScreen() {
               </TouchableOpacity>
             )}
 
-            {categories.map((category) => (
+            {/* Category cards with staggered animations */}
+            {categories.map((category, index) => (
               <TouchableOpacity
                 key={category.id}
                 onPress={() => handleCategoryPress(category)}
@@ -1699,8 +1889,9 @@ export default function ProfileScreen() {
                   selectedCategoryFilter === category.id && styles.categoryCardActive
                 ]}
               >
-                <CategoryCard
+                <CategoryCardRedesigned
                   category={category}
+                  index={index}
                   onPress={() => handleCategoryPress(category)}
                   onOpenInMap={() => {
                     // Navigate to map with category filter
@@ -1714,6 +1905,15 @@ export default function ProfileScreen() {
                       },
                     });
                   }}
+                  onEdit={
+                    isOwnProfile && category.name.toLowerCase() !== 'general'
+                      ? () => {
+                          setCategoryToEdit(category);
+                          setEditCategoryName(category.name);
+                          setShowEditCategoryModal(true);
+                        }
+                      : undefined
+                  }
                   onDelete={
                     isOwnProfile && category.name.toLowerCase() !== 'general'
                       ? () => {
@@ -1816,14 +2016,21 @@ export default function ProfileScreen() {
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>
+    <View style={styles.container}>
       {/* Header */}
-      <View style={[styles.header, { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }]}>
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Text style={[styles.backIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>←</Text>
+      <View style={styles.header}>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            router.back();
+          }}
+          activeOpacity={0.7}
+        >
+          <Text style={styles.backIcon}>←</Text>
         </TouchableOpacity>
         <View style={styles.headerTitleContainer}>
-          <Text style={[styles.headerTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+          <Text style={styles.headerTitle}>
             @{profile.username}
           </Text>
           {profile.is_verified && (
@@ -1833,12 +2040,26 @@ export default function ProfileScreen() {
           )}
         </View>
         {isOwnProfile ? (
-          <TouchableOpacity style={styles.menuButton} onPress={() => router.push('/settings')}>
-            <Text style={[styles.menuIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>⚙</Text>
+          <TouchableOpacity
+            style={styles.menuButton}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              router.push('/settings');
+            }}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.menuIcon}>⚙</Text>
           </TouchableOpacity>
         ) : (
-          <TouchableOpacity style={styles.menuButton} onPress={handleMenuPress}>
-            <Text style={[styles.menuIcon, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>⋮</Text>
+          <TouchableOpacity
+            style={styles.menuButton}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              handleMenuPress();
+            }}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.menuIcon}>⋮</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -2084,7 +2305,7 @@ export default function ProfileScreen() {
                   setShowAddCategoryModal(false);
                   setNewCategoryName('');
                   setNewCategoryIcon('📁');
-                  setNewCategoryColor('#2DD4BF');
+                  setNewCategoryColor(CATEGORY_COLORS[0].primary);
                 }}
               >
                 <Text style={[styles.reportModalCloseText, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
@@ -2118,16 +2339,16 @@ export default function ProfileScreen() {
                 Color:
               </Text>
               <View style={styles.colorPickerContainer}>
-                {['#2DD4BF', '#FF6B9D', '#FFA06B', '#9B59B6', '#3498DB', '#E74C3C', '#F1C40F', '#2ECC71', '#FF5722', '#795548', '#607D8B', '#00BCD4', '#009688', '#4CAF50', '#8BC34A', '#CDDC39', '#FFEB3B', '#FFC107', '#FF9800', '#E91E63', '#673AB7', '#3F51B5', '#2196F3', '#03A9F4'].map((color) => (
+                {CATEGORY_COLORS.map((colorScheme) => (
                   <TouchableOpacity
-                    key={color}
+                    key={colorScheme.primary}
                     style={[
                       styles.colorButton,
-                      { backgroundColor: color },
-                      newCategoryColor === color && styles.colorButtonSelected
+                      { backgroundColor: colorScheme.primary },
+                      newCategoryColor === colorScheme.primary && styles.colorButtonSelected
                     ]}
                     onPress={() => {
-                      setNewCategoryColor(color);
+                      setNewCategoryColor(colorScheme.primary);
                       setCustomHexInput(''); // Clear custom input when preset is selected
                     }}
                   />
@@ -2234,6 +2455,91 @@ export default function ProfileScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Edit Category Modal */}
+      <Modal
+        visible={showEditCategoryModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowEditCategoryModal(false)}
+      >
+        <View style={styles.reportModalOverlay}>
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            style={{ width: '85%' }}
+          >
+            <View style={[
+              styles.reportModalContent,
+              {
+                maxHeight: '50%',
+                backgroundColor: isDarkMode ? '#2A2A2A' : '#fff'
+              }
+            ]}>
+              <View style={styles.reportModalHeader}>
+                <Text style={[styles.reportModalTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                  Edit Category
+                </Text>
+                <TouchableOpacity
+                  style={styles.reportModalClose}
+                  onPress={() => {
+                    setShowEditCategoryModal(false);
+                    setCategoryToEdit(null);
+                    setEditCategoryName('');
+                  }}
+                >
+                  <Text style={styles.reportModalCloseText}>✕</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={{ paddingVertical: 20 }}>
+                <Text style={[styles.deleteConfirmText, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                  Enter a new name for "{categoryToEdit?.name}":
+                </Text>
+
+                <TextInput
+                  style={[
+                    styles.reportDetailsInput,
+                    {
+                      backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5',
+                      color: isDarkMode ? '#FFFFFF' : '#333',
+                      marginTop: 16,
+                      borderWidth: 1,
+                      borderColor: isDarkMode ? '#444' : '#E0E0E0',
+                    }
+                  ]}
+                  value={editCategoryName}
+                  onChangeText={setEditCategoryName}
+                  placeholder="Category name"
+                  placeholderTextColor={isDarkMode ? '#666' : '#999'}
+                  autoFocus
+                  maxLength={30}
+                />
+              </View>
+
+              <View style={styles.reportModalActions}>
+                <TouchableOpacity
+                  style={[styles.reportCancelButton, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}
+                  onPress={() => {
+                    setShowEditCategoryModal(false);
+                    setCategoryToEdit(null);
+                    setEditCategoryName('');
+                  }}
+                >
+                  <Text style={[styles.reportSubmitButtonText, styles.cancelButtonText]}>Cancel</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.reportSubmitButton]}
+                  onPress={handleEditCategory}
+                  disabled={!editCategoryName.trim()}
+                >
+                  <Text style={styles.reportSubmitButtonText}>Save</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -2241,7 +2547,7 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F5F5F5',
+    backgroundColor: '#0A0A0A',
   },
   header: {
     flexDirection: 'row',
@@ -2249,18 +2555,27 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingTop: 50,
-    paddingBottom: 12,
-    backgroundColor: '#fff',
+    paddingBottom: 16,
+    backgroundColor: 'transparent',
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 10,
   },
   backButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
   },
   backIcon: {
     fontSize: 24,
-    color: '#333',
+    color: '#FFFFFF',
   },
   headerTitleContainer: {
     flexDirection: 'row',
@@ -2269,219 +2584,337 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     fontSize: 18,
-    fontWeight: 'bold',
-    color: '#333',
+    fontWeight: '700',
+    color: '#FFFFFF',
+    textShadowColor: 'rgba(0, 0, 0, 0.75)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 4,
   },
   headerVerifiedBadge: {
     width: 20,
     height: 20,
     borderRadius: 10,
-    backgroundColor: '#4A90E2',
+    backgroundColor: '#5B7FFF',
     justifyContent: 'center',
     alignItems: 'center',
   },
   menuButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
   },
   menuIcon: {
     fontSize: 24,
-    color: '#333',
+    color: '#FFFFFF',
   },
   content: {
     flex: 1,
   },
   profileSection: {
-    backgroundColor: '#fff',
+    backgroundColor: 'transparent',
     paddingHorizontal: 20,
-    paddingVertical: 28,
+    paddingTop: 120,
+    paddingBottom: 28,
+  },
+  profileHeaderGradient: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 320,
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.4,
+    shadowRadius: 20,
+  },
+  profileHeaderOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
   statsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'center',
-    marginBottom: 16,
-    gap: 40,
+    marginBottom: 24,
+    gap: 20,
   },
   statItem: {
     alignItems: 'center',
-    minWidth: 80,
+    minWidth: 90,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    borderRadius: 18,
+    paddingVertical: 18,
+    paddingHorizontal: 14,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 107, 157, 0.25)',
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 16,
+    elevation: 6,
   },
   statNumber: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#333',
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 4,
+    textShadowColor: 'rgba(255, 107, 157, 0.3)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 8,
   },
   statLabel: {
-    fontSize: 14,
-    color: '#777',
-    marginTop: 4,
+    fontSize: 13,
+    color: '#A0A0A0',
+    marginTop: 2,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
   avatarContainer: {
     position: 'relative',
+    marginTop: -8,
   },
   avatar: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#ddd',
+    width: 110,
+    height: 110,
+    borderRadius: 55,
+    backgroundColor: '#1A1A1A',
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 3,
-    borderColor: '#fff',
+    borderWidth: 4,
+    borderColor: '#FF6B9D',
     overflow: 'hidden',
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.4,
+    shadowRadius: 16,
+    elevation: 10,
   },
   avatarImage: {
     width: '100%',
     height: '100%',
   },
   avatarPlaceholder: {
-    fontSize: 32,
-    color: '#888',
+    fontSize: 42,
+    color: '#FFFFFF',
     fontWeight: 'bold',
+    textShadowColor: 'rgba(0, 0, 0, 0.3)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 4,
   },
   verifiedBadge: {
     position: 'absolute',
-    bottom: 0,
-    right: -5,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: '#4A90E2',
+    bottom: 2,
+    right: 2,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 2,
-    borderColor: '#fff',
+  },
+  verifiedBadgeInner: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 3,
+    borderColor: '#0A0A0A',
+    shadowColor: '#5B7FFF',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.7,
+    shadowRadius: 12,
+    elevation: 10,
   },
   verifiedIcon: {
     color: '#fff',
-    fontSize: 12,
+    fontSize: 16,
     fontWeight: 'bold',
   },
   editAvatarButton: {
     position: 'absolute',
-    bottom: 0,
-    right: -5,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#fff',
+    bottom: 2,
+    right: 2,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FF6B9D',
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 2,
-    borderColor: '#fff',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 3.84,
-    elevation: 5,
+    borderWidth: 3,
+    borderColor: '#0A0A0A',
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.5,
+    shadowRadius: 8,
+    elevation: 8,
   },
   editIconContainer: {
     justifyContent: 'center',
     alignItems: 'center',
   },
   editAvatarIcon: {
-    fontSize: 16,
-    color: '#333',
+    fontSize: 18,
+    color: '#FFFFFF',
   },
   displayName: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#333',
+    fontSize: 28,
+    fontWeight: '800',
+    color: '#FFFFFF',
     textAlign: 'center',
-    marginBottom: 4,
+    marginBottom: 6,
+    marginTop: 20,
+    textShadowColor: 'rgba(0, 0, 0, 0.5)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 4,
   },
   locationRow: {
+    alignSelf: 'center',
+    marginBottom: 16,
+    borderRadius: 24,
+    overflow: 'hidden',
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  locationGradientBg: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 107, 157, 0.3)',
   },
   locationIcon: {
     fontSize: 12,
-    marginRight: 4,
+  },
+  locationIconGradient: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   locationText: {
     fontSize: 14,
-    color: '#777',
+    color: '#E0E0E0',
+    fontWeight: '600',
+    marginLeft: 8,
+    letterSpacing: 0.3,
   },
   bio: {
-    fontSize: 14,
-    color: '#666',
+    fontSize: 15,
+    color: '#E0E0E0',
     textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: 16,
+    lineHeight: 22,
+    marginBottom: 24,
+    paddingHorizontal: 12,
+    fontWeight: '400',
   },
   totalBlipsContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    backgroundColor: '#F8F8F8',
-    borderRadius: 12,
-    marginBottom: 20,
+    gap: 12,
+    paddingVertical: 18,
+    paddingHorizontal: 28,
+    backgroundColor: 'rgba(255, 107, 157, 0.15)',
+    borderRadius: 20,
+    marginBottom: 24,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 107, 157, 0.4)',
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 16,
+    elevation: 6,
   },
   totalBlipsNumber: {
-    fontSize: 22,
-    fontWeight: 'bold',
+    fontSize: 32,
+    fontWeight: '800',
     color: '#FF6B9D',
+    textShadowColor: 'rgba(255, 107, 157, 0.5)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 8,
   },
   totalBlipsLabel: {
-    fontSize: 14,
-    color: '#666',
-    fontWeight: '600',
+    fontSize: 15,
+    color: '#FFFFFF',
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
   },
   actionButtons: {
     flexDirection: 'row',
     gap: 12,
-    marginBottom: 12,
+    marginBottom: 16,
   },
   followButtonWrapper: {
     flex: 1,
-    borderRadius: 25,
+    borderRadius: 28,
     overflow: 'hidden',
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 8,
   },
   followButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
+    paddingVertical: 16,
     gap: 8,
   },
   followButtonIcon: {
-    fontSize: 16,
+    fontSize: 18,
   },
   followButtonText: {
     color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
   addFriendButton: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#fff',
-    borderWidth: 2,
-    borderColor: '#ddd',
-    borderRadius: 25,
-    paddingVertical: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderRadius: 28,
+    paddingVertical: 15,
     gap: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
   },
   addFriendIcon: {
-    fontSize: 16,
+    fontSize: 18,
   },
   addFriendText: {
-    color: '#333',
-    fontSize: 16,
-    fontWeight: 'bold',
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
   addFriendButtonRequested: {
-    backgroundColor: '#E8F5E9',
+    backgroundColor: 'rgba(76, 175, 80, 0.15)',
     borderColor: '#4CAF50',
   },
   addFriendTextRequested: {
@@ -2491,32 +2924,46 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#fff',
-    borderWidth: 2,
-    borderColor: '#ddd',
-    borderRadius: 25,
-    paddingVertical: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderRadius: 28,
+    paddingVertical: 15,
     gap: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
   },
   messageIcon: {
-    fontSize: 16,
+    fontSize: 18,
   },
   messageText: {
-    color: '#333',
-    fontSize: 16,
-    fontWeight: '600',
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
   categoriesSection: {
-    backgroundColor: '#fff',
+    backgroundColor: '#1A1A1A',
     paddingHorizontal: 20,
-    paddingVertical: 20,
-    marginTop: 8,
+    paddingVertical: 28,
+    marginTop: 0,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 107, 157, 0.15)',
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
   },
   categoriesTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#333',
-    marginBottom: 16,
+    fontSize: 24,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 20,
+    textTransform: 'uppercase',
+    letterSpacing: 1,
   },
   categoriesGrid: {
     flexDirection: 'column',
@@ -2525,12 +2972,14 @@ const styles = StyleSheet.create({
     paddingRight: 20,
   },
   controlsContainer: {
-    backgroundColor: '#fff',
+    backgroundColor: '#1A1A1A',
     paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 12,
-    marginTop: 8,
-    gap: 12,
+    paddingTop: 20,
+    paddingBottom: 16,
+    marginTop: 0,
+    gap: 16,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.05)',
   },
   sortingContainer: {
     flexDirection: 'row',
@@ -2538,48 +2987,60 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   allLabel: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#333',
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
   sortButton: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#F5F5F5',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
   },
   sortButtonText: {
-    fontSize: 14,
-    color: '#333',
-    fontWeight: '500',
+    fontSize: 15,
+    color: '#FFFFFF',
+    fontWeight: '600',
   },
   sortButtonIcon: {
-    fontSize: 10,
-    color: '#666',
+    fontSize: 12,
+    color: '#A0A0A0',
   },
   mapButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#333',
-    paddingVertical: 12,
-    borderRadius: 25,
+    backgroundColor: 'rgba(255, 107, 157, 0.15)',
+    borderWidth: 1,
+    borderColor: '#FF6B9D',
+    paddingVertical: 14,
+    borderRadius: 28,
     gap: 8,
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
   },
   mapButtonIcon: {
-    fontSize: 16,
+    fontSize: 18,
   },
   mapButtonText: {
-    color: '#fff',
-    fontSize: 15,
-    fontWeight: '600',
+    color: '#FF6B9D',
+    fontSize: 16,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
   flatListContent: {
-    paddingBottom: 16,
+    paddingBottom: 24,
   },
   blipsGrid: {
     paddingHorizontal: 16,
@@ -2592,23 +3053,32 @@ const styles = StyleSheet.create({
   },
   blipCard: {
     width: '100%',
-    backgroundColor: '#fff',
-    borderRadius: 12,
+    backgroundColor: '#1A1A1A',
+    borderRadius: 16,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    elevation: 8,
   },
   blipLocation: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 4,
+    paddingVertical: 10,
+    gap: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
   },
   blipLocationIcon: {
-    fontSize: 10,
+    fontSize: 12,
   },
   blipLocationText: {
     fontSize: 12,
-    color: '#666',
+    color: '#A0A0A0',
+    fontWeight: '600',
   },
   blipThumbnail: {
     width: '100%',
@@ -2667,8 +3137,9 @@ const styles = StyleSheet.create({
   },
   blipStatsContainer: {
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 6,
+    paddingVertical: 12,
+    gap: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.03)',
   },
   blipStatsRow: {
     flexDirection: 'row',
@@ -2682,45 +3153,50 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   blipStatIcon: {
-    fontSize: 12,
+    fontSize: 13,
   },
   blipStatText: {
-    fontSize: 11,
-    color: '#666',
-    fontWeight: '600',
+    fontSize: 12,
+    color: '#A0A0A0',
+    fontWeight: '700',
   },
   blipTitle: {
-    fontSize: 13,
-    color: '#333',
+    fontSize: 14,
+    color: '#FFFFFF',
     paddingHorizontal: 12,
-    paddingBottom: 12,
+    paddingBottom: 14,
+    fontWeight: '600',
+    lineHeight: 20,
   },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 16,
+    gap: 20,
+    backgroundColor: '#0A0A0A',
   },
   loadingText: {
-    color: '#333',
-    fontSize: 16,
-    fontWeight: '500',
+    color: '#E0E0E0',
+    fontSize: 18,
+    fontWeight: '600',
   },
   errorContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 40,
-    gap: 16,
+    gap: 20,
+    backgroundColor: '#0A0A0A',
   },
   errorIcon: {
-    fontSize: 64,
+    fontSize: 72,
   },
   errorText: {
-    color: '#666',
-    fontSize: 16,
+    color: '#A0A0A0',
+    fontSize: 17,
     textAlign: 'center',
-    lineHeight: 24,
+    lineHeight: 26,
+    fontWeight: '500',
   },
   privateProfileContainer: {
     padding: 40,
@@ -2746,15 +3222,23 @@ const styles = StyleSheet.create({
   },
   retryButton: {
     backgroundColor: '#FF6B9D',
-    paddingHorizontal: 32,
-    paddingVertical: 14,
-    borderRadius: 25,
-    marginTop: 8,
+    paddingHorizontal: 36,
+    paddingVertical: 16,
+    borderRadius: 28,
+    marginTop: 12,
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    elevation: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
   },
   retryButtonText: {
     color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
   previewContainer: {
     flex: 1,
@@ -2785,92 +3269,114 @@ const styles = StyleSheet.create({
   // Report Modal styles
   reportModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   reportModalContent: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
+    backgroundColor: '#1A1A1A',
+    borderRadius: 24,
     width: '85%',
     maxHeight: '70%',
-    padding: 20,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.5,
+    shadowRadius: 24,
+    elevation: 12,
   },
   reportModalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: 24,
   },
   reportModalTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#333',
+    fontSize: 24,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    letterSpacing: 0.5,
   },
   reportModalClose: {
-    width: 30,
-    height: 30,
+    width: 36,
+    height: 36,
     justifyContent: 'center',
     alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: 18,
   },
   reportModalCloseText: {
     fontSize: 24,
-    color: '#666',
+    color: '#A0A0A0',
   },
   reportModalBody: {
     maxHeight: 400,
   },
   reportLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#333',
-    marginBottom: 12,
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginBottom: 16,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
   },
   reportReasonButton: {
-    backgroundColor: '#F5F5F5',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    marginBottom: 10,
-    borderWidth: 2,
-    borderColor: 'transparent',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    paddingVertical: 16,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    marginBottom: 12,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
   },
   reportReasonButtonSelected: {
-    backgroundColor: '#FFE8F0',
+    backgroundColor: 'rgba(255, 107, 157, 0.15)',
     borderColor: '#FF6B9D',
   },
   reportReasonText: {
-    fontSize: 15,
-    color: '#333',
-    fontWeight: '500',
+    fontSize: 16,
+    color: '#E0E0E0',
+    fontWeight: '600',
   },
   reportReasonTextSelected: {
     color: '#FF6B9D',
-    fontWeight: '600',
+    fontWeight: '800',
   },
   reportDetailsInput: {
-    backgroundColor: '#F5F5F5',
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 15,
-    color: '#333',
-    minHeight: 100,
-    marginBottom: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderRadius: 12,
+    padding: 16,
+    fontSize: 16,
+    color: '#FFFFFF',
+    minHeight: 120,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    textAlignVertical: 'top',
   },
   reportSubmitButton: {
     backgroundColor: '#FF6B9D',
-    paddingVertical: 14,
-    borderRadius: 25,
+    paddingVertical: 16,
+    borderRadius: 28,
     alignItems: 'center',
-    marginTop: 10,
+    marginTop: 12,
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    elevation: 8,
   },
   reportSubmitButtonDisabled: {
-    backgroundColor: '#CCC',
+    backgroundColor: '#666',
+    opacity: 0.5,
   },
   reportSubmitButtonText: {
     color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
   // Category management styles
   categoriesHeader: {
@@ -2880,48 +3386,76 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   addCategoryButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#FF6B9D',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    overflow: 'hidden',
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.5,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  addCategoryButtonGradient: {
+    width: 40,
+    height: 40,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 3,
-    elevation: 3,
+    borderWidth: 2,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderRadius: 20,
   },
   addCategoryIcon: {
-    fontSize: 24,
+    fontSize: 22,
     color: '#fff',
     fontWeight: 'bold',
   },
   categoryFilterIndicator: {
+    marginBottom: 20,
+    borderRadius: 24,
+    overflow: 'hidden',
+    shadowColor: '#8B5CF6',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  categoryFilterGradient: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#F0F0F0',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 20,
-    marginBottom: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.4)',
   },
   categoryFilterText: {
-    fontSize: 14,
-    color: '#333',
-    fontWeight: '600',
+    fontSize: 15,
+    color: '#FFFFFF',
+    fontWeight: '700',
+    flex: 1,
+    marginLeft: 4,
+    letterSpacing: 0.3,
   },
   categoryFilterClear: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    backgroundColor: '#FF6B9D',
-    borderRadius: 12,
+    borderRadius: 18,
+    overflow: 'hidden',
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.5,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  categoryFilterClearGradient: {
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    borderRadius: 18,
   },
   categoryFilterClearText: {
-    fontSize: 12,
+    fontSize: 13,
     color: '#fff',
-    fontWeight: '600',
+    fontWeight: '800',
+    letterSpacing: 0.5,
   },
   categoryCardWrapper: {
     width: '100%',
@@ -3022,4 +3556,132 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#E74C3C',
   },
+  // === Modern Profile Redesign Styles ===
+  profileHeaderAccent: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 3,
+    backgroundColor: 'rgba(255, 107, 157, 0.8)',
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.9,
+    shadowRadius: 16,
+  },
+
+  // Multi-layer avatar glow effects
+  avatarGlowOuter: {
+    position: 'absolute',
+    width: 140,
+    height: 140,
+    borderRadius: 70,
+    backgroundColor: '#FF6B9D',
+    opacity: 0.15,
+    top: -15,
+    left: -15,
+  },
+  avatarGlowMiddle: {
+    position: 'absolute',
+    width: 125,
+    height: 125,
+    borderRadius: 62.5,
+    backgroundColor: '#C44FB3',
+    opacity: 0.2,
+    top: -7.5,
+    left: -7.5,
+    shadowColor: '#C44FB3',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.6,
+    shadowRadius: 20,
+  },
+  avatarGlowInner: {
+    position: 'absolute',
+    width: 118,
+    height: 118,
+    borderRadius: 59,
+    backgroundColor: '#8B5CF6',
+    opacity: 0.25,
+    top: -4,
+    left: -4,
+    shadowColor: '#8B5CF6',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.7,
+    shadowRadius: 16,
+  },
+
+  avatarPlaceholderGradient: {
+    width: '100%',
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  // Enhanced verified badge glow
+  verifiedBadgeGlow: {
+    position: 'absolute',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#5B7FFF',
+    opacity: 0.25,
+    top: -4,
+    left: -4,
+  },
+  verifiedBadgeGlowPulse: {
+    position: 'absolute',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#5B7FFF',
+    opacity: 0.4,
+    top: -2,
+    left: -2,
+    shadowColor: '#5B7FFF',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 20,
+  },
+
+  locationIconContainer: {
+    overflow: 'hidden',
+  },
+
+  categoriesTitleWrapper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  categoriesIconAccent: {
+    width: 5,
+    height: 28,
+    borderRadius: 2.5,
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.8,
+    shadowRadius: 12,
+    elevation: 5,
+  },
+  categoryActiveDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#8B5CF6',
+    shadowColor: '#8B5CF6',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 8,
+    marginLeft: 8,
+  },
+  categoryFilterDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#8B5CF6',
+    shadowColor: '#8B5CF6',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.8,
+    shadowRadius: 6,
+  },
+
 });
