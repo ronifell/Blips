@@ -64,6 +64,9 @@ export default function BlipViewer() {
   const [isSaved, setIsSaved] = useState(false);
   const [blipOwnerId, setBlipOwnerId] = useState<string | null>(null);
 
+  // Check if this is an admin drop (watch-only mode)
+  const isAdminDrop = userId === 'admin' || username === 'Blips Admin' || username === 'Blips';
+
   // Open native maps app with directions to blip location
   const openDirections = async () => {
     const destination = `${blipLatitude},${blipLongitude}`;
@@ -101,9 +104,9 @@ export default function BlipViewer() {
         setIsLoading(true);
         setLoadError(null);
 
-        // Fetch blip owner ID from database if not provided in params
+        // For admin drops, skip fetching owner from database (watch-only mode)
         let ownerId = userId;
-        if (!ownerId || ownerId === '' || ownerId === 'undefined') {
+        if (!isAdminDrop && (!ownerId || ownerId === '' || ownerId === 'undefined')) {
           const { data: blipData } = await supabase
             .from('blips')
             .select('user_id')
@@ -119,19 +122,22 @@ export default function BlipViewer() {
           setBlipOwnerId(ownerId);
         }
 
-        // Check if this is the user's own blip
-        const isOwnBlip = user?.id === ownerId;
+        // Check if this is the user's own blip (admin drops are never own blips)
+        const isOwnBlip = !isAdminDrop && user?.id === ownerId;
 
         // Skip location check entirely for own blips, admins, or remote access
         if (isOwnBlip || isAdmin || isRemoteAccess) {
-          // Load user avatar and blip visibility
-          if (userId) {
-            loadUserAvatar();
-          }
+          // For admin drops, skip all database operations (watch-only mode)
+          if (!isAdminDrop) {
+            // Load user avatar and blip visibility
+            if (userId) {
+              loadUserAvatar();
+            }
 
-          // Load blip visibility
-          if (blipId) {
-            loadBlipVisibility();
+            // Load blip visibility
+            if (blipId) {
+              loadBlipVisibility();
+            }
           }
 
           // Generate signed URL for secure video access
@@ -150,14 +156,32 @@ export default function BlipViewer() {
             }
           }
 
-          // Increment view count when blip is viewed (only once)
+          // Track views differently for admin drops vs regular blips
           if (blipId && !hasViewedBlip) {
-            incrementBlipViews(blipId);
-            trackBlipView(blipId); // Track who viewed this blip
-            await loadLikeData();
-            await loadCommentCount();
-            await loadViewCount();
-            await loadSaveStatus();
+            if (isAdminDrop) {
+              // For admin drops, track view in admin_drop_views table
+              if (user) {
+                try {
+                  await supabase
+                    .from('admin_drop_views')
+                    .insert({
+                      admin_drop_id: blipId,
+                      viewer_id: user.id,
+                    });
+                  logger.log('✅ Admin drop view tracked');
+                } catch (error) {
+                  logger.error('❌ Error tracking admin drop view:', error);
+                }
+              }
+            } else {
+              // For regular blips, use existing view tracking
+              incrementBlipViews(blipId);
+              trackBlipView(blipId); // Track who viewed this blip
+              await loadLikeData();
+              await loadCommentCount();
+              await loadViewCount();
+              await loadSaveStatus();
+            }
             setHasViewedBlip(true);
           }
 
@@ -209,14 +233,17 @@ export default function BlipViewer() {
         const feet = Math.round(distanceMeters * 3.28084);
         setDistanceInFeet(feet);
 
-        // Load user avatar and blip visibility (before distance check so it shows on "too far" screen)
-        if (userId) {
-          loadUserAvatar();
-        }
+        // For admin drops, skip database operations (watch-only mode)
+        if (!isAdminDrop) {
+          // Load user avatar and blip visibility (before distance check so it shows on "too far" screen)
+          if (userId) {
+            loadUserAvatar();
+          }
 
-        // Load blip visibility
-        if (blipId) {
-          loadBlipVisibility();
+          // Load blip visibility
+          if (blipId) {
+            loadBlipVisibility();
+          }
         }
 
         // Generate signed URL for secure video access
@@ -263,14 +290,32 @@ export default function BlipViewer() {
           return;
         }
 
-        // Increment view count when blip is viewed (only once)
+        // Track views differently for admin drops vs regular blips
         if (blipId && !hasViewedBlip) {
-          incrementBlipViews(blipId);
-          trackBlipView(blipId); // Track who viewed this blip
-          await loadLikeData();
-          await loadCommentCount();
-          await loadViewCount();
-          await loadSaveStatus();
+          if (isAdminDrop) {
+            // For admin drops, track view in admin_drop_views table
+            if (user) {
+              try {
+                await supabase
+                  .from('admin_drop_views')
+                  .insert({
+                    admin_drop_id: blipId,
+                    viewer_id: user.id,
+                  });
+                logger.log('✅ Admin drop view tracked');
+              } catch (error) {
+                logger.error('❌ Error tracking admin drop view:', error);
+              }
+            }
+          } else {
+            // For regular blips, use existing view tracking
+            incrementBlipViews(blipId);
+            trackBlipView(blipId); // Track who viewed this blip
+            await loadLikeData();
+            await loadCommentCount();
+            await loadViewCount();
+            await loadSaveStatus();
+          }
           setHasViewedBlip(true);
         }
 
@@ -988,62 +1033,64 @@ export default function BlipViewer() {
           </TouchableOpacity>
         )}
 
-        {/* Right side actions */}
-        <View style={styles.rightActions}>
-          {/* Like button */}
-          <TouchableOpacity style={styles.actionButton} onPress={handleLike}>
-            <View style={styles.actionIconContainer}>
-              <Text style={styles.actionIcon}>{isLiked ? '❤️' : '🤍'}</Text>
-            </View>
-            <Text style={styles.actionCount}>{likeCount}</Text>
-          </TouchableOpacity>
-
-          {/* Comment button */}
-          <TouchableOpacity
-            style={styles.actionButton}
-            onPress={() => setShowComments(true)}
-          >
-            <View style={styles.actionIconContainer}>
-              <Text style={styles.actionIcon}>💬</Text>
-            </View>
-            <Text style={styles.actionCount}>{commentCount}</Text>
-          </TouchableOpacity>
-
-          {/* View count - tappable for owner to see viewer list */}
-          {user?.id === userId ? (
-            <TouchableOpacity style={styles.actionButton} onPress={() => setShowViewers(true)}>
+        {/* Right side actions - hidden for admin drops */}
+        {!isAdminDrop && (
+          <View style={styles.rightActions}>
+            {/* Like button */}
+            <TouchableOpacity style={styles.actionButton} onPress={handleLike}>
               <View style={styles.actionIconContainer}>
-                <Text style={styles.actionIcon}>👀</Text>
+                <Text style={styles.actionIcon}>{isLiked ? '❤️' : '🤍'}</Text>
               </View>
-              <Text style={styles.actionCount}>{viewCount}</Text>
+              <Text style={styles.actionCount}>{likeCount}</Text>
             </TouchableOpacity>
-          ) : (
-            <View style={styles.actionButton}>
-              <View style={styles.actionIconContainer}>
-                <Text style={styles.actionIcon}>👀</Text>
-              </View>
-              <Text style={styles.actionCount}>{viewCount}</Text>
-            </View>
-          )}
 
-          {/* Download button - only for own blips */}
-          {user?.id === userId && (
-            <TouchableOpacity style={styles.actionButton} onPress={handleDownload}>
+            {/* Comment button */}
+            <TouchableOpacity
+              style={styles.actionButton}
+              onPress={() => setShowComments(true)}
+            >
               <View style={styles.actionIconContainer}>
-                <Text style={styles.actionIcon}>⬇️</Text>
+                <Text style={styles.actionIcon}>💬</Text>
               </View>
-              <Text style={styles.actionCount}>Save</Text>
+              <Text style={styles.actionCount}>{commentCount}</Text>
             </TouchableOpacity>
-          )}
 
-          {/* Save Blip button */}
-          <TouchableOpacity style={styles.actionButton} onPress={handleSaveBlip}>
-            <View style={styles.actionIconContainer}>
-              <Text style={styles.actionIcon}>{isSaved ? '🔖' : '📑'}</Text>
-            </View>
-            <Text style={styles.actionCount}>{isSaved ? 'Saved' : 'Save'}</Text>
-          </TouchableOpacity>
-        </View>
+            {/* View count - tappable for owner to see viewer list */}
+            {user?.id === userId ? (
+              <TouchableOpacity style={styles.actionButton} onPress={() => setShowViewers(true)}>
+                <View style={styles.actionIconContainer}>
+                  <Text style={styles.actionIcon}>👀</Text>
+                </View>
+                <Text style={styles.actionCount}>{viewCount}</Text>
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.actionButton}>
+                <View style={styles.actionIconContainer}>
+                  <Text style={styles.actionIcon}>👀</Text>
+                </View>
+                <Text style={styles.actionCount}>{viewCount}</Text>
+              </View>
+            )}
+
+            {/* Download button - only for own blips */}
+            {user?.id === userId && (
+              <TouchableOpacity style={styles.actionButton} onPress={handleDownload}>
+                <View style={styles.actionIconContainer}>
+                  <Text style={styles.actionIcon}>⬇️</Text>
+                </View>
+                <Text style={styles.actionCount}>Save</Text>
+              </TouchableOpacity>
+            )}
+
+            {/* Save Blip button */}
+            <TouchableOpacity style={styles.actionButton} onPress={handleSaveBlip}>
+              <View style={styles.actionIconContainer}>
+                <Text style={styles.actionIcon}>{isSaved ? '🔖' : '📑'}</Text>
+              </View>
+              <Text style={styles.actionCount}>{isSaved ? 'Saved' : 'Save'}</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {distanceInFeet > 0 && (
           <View style={styles.distanceIndicator}>
