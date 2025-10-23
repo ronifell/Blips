@@ -280,36 +280,18 @@ export async function recordDropView(dropId: string, userId: string): Promise<bo
 
     logger.log('✅ [recordDropView] View record inserted successfully');
 
-    // Increment the views_count on the drop
-    // First get current count
-    logger.log('📊 [recordDropView] Fetching current views_count...');
-    const { data: currentDrop, error: fetchError } = await supabase
-      .from('admin_drops')
-      .select('views_count')
-      .eq('id', dropId)
-      .single();
+    // Increment the views_count using the PostgreSQL function (bypasses RLS)
+    logger.log('💾 [recordDropView] Calling increment_admin_drop_view_count function...');
+    const { data: newCount, error: rpcError } = await supabase
+      .rpc('increment_admin_drop_view_count', { drop_id_param: dropId });
 
-    if (fetchError) {
-      logger.error('❌ [recordDropView] Error fetching current drop:', fetchError);
-    }
-
-    const currentCount = currentDrop?.views_count || 0;
-    const newCount = currentCount + 1;
-    logger.log(`📈 [recordDropView] Current count: ${currentCount}, New count: ${newCount}`);
-
-    logger.log('💾 [recordDropView] Updating views_count in admin_drops table...');
-    const { error: updateError } = await supabase
-      .from('admin_drops')
-      .update({ views_count: newCount })
-      .eq('id', dropId);
-
-    if (updateError) {
-      logger.error('❌ [recordDropView] Error incrementing view count:', updateError);
+    if (rpcError) {
+      logger.error('❌ [recordDropView] Error incrementing view count:', rpcError);
       // Don't throw here - the view was still recorded
       return false;
     }
 
-    logger.log('✅ [recordDropView] View count updated successfully from', currentCount, 'to', newCount);
+    logger.log('✅ [recordDropView] View count updated successfully to', newCount);
     return true;
   } catch (error) {
     logger.error('❌ [recordDropView] Failed to record drop view:', error);
