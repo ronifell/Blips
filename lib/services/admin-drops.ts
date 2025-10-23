@@ -20,9 +20,11 @@ export async function createAdminDrop(input: CreateAdminDropInput): Promise<Admi
         description: input.description || null,
         icon_type: input.icon_type || 'coin',
         icon_url: input.icon_url || null,
-        radius: input.radius || 100,
+        radius: input.radius || 100, // in feet (not meters)
         view_limit: input.view_limit !== undefined ? input.view_limit : null,
         expires_at: input.expires_at || null,
+        notification_message: input.notification_message || null,
+        notification_radius_miles: input.notification_radius_miles || 5.0,
       })
       .select()
       .single();
