@@ -9,6 +9,8 @@ import Constants from 'expo-constants';
 import { getNearbyBlips, getSavedBlips, getRecentlyViewedBlips } from '../lib/services/blips';
 import { BlipWithDistance } from '../lib/types/database';
 import { supabase } from '../lib/supabase';
+import { getAdminDropsNearLocation } from '../lib/services/admin-drops';
+import { AdminDrop } from '@/types/admin-drop';
 import { useAuth } from '../lib/contexts/AuthContext';
 import { useDarkMode } from '../lib/contexts/DarkModeContext';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -25,6 +27,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { updateUserLocation } from '../lib/services/notifications';
 import { getUnreadCounts } from '../lib/services/notifications_optimized';
 import { darkMapStyle, customDarkMapStyle, retroWaveMapStyle, MapStyleType, isDaytime } from '../lib/mapStyles';
+import { Video, ResizeMode } from 'expo-av';
 
 // Helper to get environment variables (works in both dev and production)
 const getGoogleMapsApiKey = (): string => {
@@ -484,7 +487,7 @@ const getMarkerBorderColor = (
 export default function MapScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
-  const { user, isAdmin } = useAuth();
+  const { user } = useAuth();
   const mapRef = useRef<MapView>(null);
   const { notification, clearNotification } = useNotificationListener();
   const [location, setLocation] = useState<LocationCoords | null>(null);
@@ -495,6 +498,7 @@ export default function MapScreen() {
   const [selectedBlip, setSelectedBlip] = useState<BlipWithDistance | null>(null);
   const [activeFilter, setActiveFilter] = useState<FilterTab>('Public');
   const [isZoomedIn, setIsZoomedIn] = useState(false);
+  const [adminDrops, setAdminDrops] = useState<AdminDrop[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
   const [userAvatar, setUserAvatar] = useState<string | null>(null);
@@ -805,6 +809,9 @@ export default function MapScreen() {
           currentLocation.coords.longitude
         );
 
+        // Fetch admin drops
+        await fetchAdminDrops(currentLocation);
+
         // Note: Distance recalculation will happen in fetchNearbyBlips callback
         // or when user clicks on a blip (using userLocation state)
 
@@ -933,6 +940,16 @@ export default function MapScreen() {
         // Only fetch when returning to the screen, not on initial load
         logger.log('🔄 Refetching blips on screen focus');
         fetchNearbyBlips(location.latitude, location.longitude);
+
+        // Also refetch admin drops
+        if (userLocation) {
+          fetchAdminDrops({
+            coords: {
+              latitude: userLocation.latitude,
+              longitude: userLocation.longitude,
+            }
+          } as Location.LocationObject);
+        }
       }
 
       // Reset zoom state when returning to map
@@ -1439,6 +1456,22 @@ export default function MapScreen() {
     }
   }, [showRecentlyViewed]); // Refetch when Recently Viewed filter changes
 
+  // Fetch admin drops
+  const fetchAdminDrops = async (currentLocation: Location.LocationObject) => {
+    try {
+      // Use same radius as blips search (50km)
+      const drops = await getAdminDropsNearLocation(
+        currentLocation.coords.latitude,
+        currentLocation.coords.longitude,
+        50000 // 50km radius
+      );
+      logger.log('✅ [fetchAdminDrops] Fetched admin drops:', drops.length);
+      setAdminDrops(drops);
+    } catch (error) {
+      logger.error('Error fetching admin drops:', error);
+    }
+  };
+
   // Filter blips synchronously based on active filter
   const filteredBlips = useMemo(() => {
     logger.log('🔍 Filtering blips. Total:', blips.length, 'Filter:', activeFilter, 'Recently Viewed:', showRecentlyViewed);
@@ -1636,6 +1669,9 @@ export default function MapScreen() {
 
     // Refresh blips at new location
     await fetchNearbyBlips(currentLocation.coords.latitude, currentLocation.coords.longitude);
+
+    // Fetch admin drops at new location
+    await fetchAdminDrops(currentLocation);
   };
 
   const handleBlipPress = async (blip: BlipWithDistance) => {
@@ -1853,6 +1889,51 @@ export default function MapScreen() {
               isFriendsOnly={blip.visibility === 'friends_only'}
               borderColor={getMarkerBorderColor(blip, categoryColors, user?.id, friendIds, followingIds, activeFilter)}
             />
+          </Marker>
+        ))}
+
+        {/* Admin Drop Markers */}
+        {adminDrops.map((drop) => (
+          <Marker
+            key={`admin-drop-${drop.id}`}
+            coordinate={{
+              latitude: drop.latitude,
+              longitude: drop.longitude,
+            }}
+            onPress={() => {
+              logger.log('🎯 Admin drop clicked:', drop.id, drop.media_url);
+
+              // Navigate to blip viewer with admin drop data
+              router.push({
+                pathname: '/blip/viewer',
+                params: {
+                  blipId: drop.id,
+                  videoUrl: drop.media_url || '',
+                  blipLatitude: drop.latitude.toString(),
+                  blipLongitude: drop.longitude.toString(),
+                  userId: 'admin',
+                  username: 'Blips',
+                  distance: '0',
+                  createdAt: drop.created_at,
+                  isRemoteAccess: 'false',
+                },
+              });
+            }}
+          >
+            <View style={{
+              backgroundColor: drop.drop_type === 'reward' ? '#FFD700' : drop.drop_type === 'special' ? '#FF1493' : '#00D4FF',
+              padding: 12,
+              borderRadius: 25,
+              borderWidth: 3,
+              borderColor: '#fff',
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: 2 },
+              shadowOpacity: 0.3,
+              shadowRadius: 4,
+              elevation: 5,
+            }}>
+              <Ionicons name={drop.icon_type as any || 'gift'} size={24} color="#fff" />
+            </View>
           </Marker>
         ))}
 

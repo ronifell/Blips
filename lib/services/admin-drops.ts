@@ -257,7 +257,10 @@ export async function getAdminDropsNearLocation(
  */
 export async function recordDropView(dropId: string, userId: string): Promise<boolean> {
   try {
+    logger.log('🔍 [recordDropView] Starting view tracking for dropId:', dropId, 'userId:', userId);
+
     // Insert the view record
+    logger.log('📝 [recordDropView] Inserting view record into admin_drop_views...');
     const { error: viewError } = await supabase
       .from('admin_drop_views')
       .insert({
@@ -268,36 +271,48 @@ export async function recordDropView(dropId: string, userId: string): Promise<bo
     if (viewError) {
       // If it's a unique constraint violation, the user has already viewed this drop
       if (viewError.code === '23505') {
-        logger.info('User has already viewed this drop');
+        logger.log('ℹ️ [recordDropView] User has already viewed this drop (unique constraint)');
         return false;
       }
-      logger.error('Error recording drop view:', viewError);
+      logger.error('❌ [recordDropView] Error recording drop view:', viewError);
       throw viewError;
     }
 
+    logger.log('✅ [recordDropView] View record inserted successfully');
+
     // Increment the views_count on the drop
     // First get current count
-    const { data: currentDrop } = await supabase
+    logger.log('📊 [recordDropView] Fetching current views_count...');
+    const { data: currentDrop, error: fetchError } = await supabase
       .from('admin_drops')
       .select('views_count')
       .eq('id', dropId)
       .single();
 
-    const newCount = (currentDrop?.views_count || 0) + 1;
+    if (fetchError) {
+      logger.error('❌ [recordDropView] Error fetching current drop:', fetchError);
+    }
 
+    const currentCount = currentDrop?.views_count || 0;
+    const newCount = currentCount + 1;
+    logger.log(`📈 [recordDropView] Current count: ${currentCount}, New count: ${newCount}`);
+
+    logger.log('💾 [recordDropView] Updating views_count in admin_drops table...');
     const { error: updateError } = await supabase
       .from('admin_drops')
       .update({ views_count: newCount })
       .eq('id', dropId);
 
     if (updateError) {
-      logger.error('Error incrementing view count:', updateError);
+      logger.error('❌ [recordDropView] Error incrementing view count:', updateError);
       // Don't throw here - the view was still recorded
+      return false;
     }
 
+    logger.log('✅ [recordDropView] View count updated successfully from', currentCount, 'to', newCount);
     return true;
   } catch (error) {
-    logger.error('Failed to record drop view:', error);
+    logger.error('❌ [recordDropView] Failed to record drop view:', error);
     return false;
   }
 }

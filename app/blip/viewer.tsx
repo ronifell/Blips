@@ -159,19 +159,24 @@ export default function BlipViewer() {
 
           // Track views differently for admin drops vs regular blips
           if (blipId && !hasViewedBlip) {
+            logger.log('👀 [viewer.tsx] About to track view - blipId:', blipId, 'isAdminDrop:', isAdminDrop);
             if (isAdminDrop) {
               // For admin drops, track view in admin_drop_views table and increment counter
               if (user) {
+                logger.log('👤 [viewer.tsx] User is logged in, calling recordDropView for userId:', user.id);
                 try {
                   const success = await recordDropView(blipId, user.id);
+                  logger.log('📊 [viewer.tsx] recordDropView returned:', success);
                   if (success) {
-                    logger.log('✅ Admin drop view tracked and counter incremented');
+                    logger.log('✅ [viewer.tsx] Admin drop view tracked and counter incremented');
                   } else {
-                    logger.log('ℹ️ User has already viewed this admin drop');
+                    logger.log('ℹ️ [viewer.tsx] User has already viewed this admin drop (or update failed)');
                   }
                 } catch (error) {
-                  logger.error('❌ Error tracking admin drop view:', error);
+                  logger.error('❌ [viewer.tsx] Error tracking admin drop view:', error);
                 }
+              } else {
+                logger.log('⚠️ [viewer.tsx] User is not logged in, cannot track admin drop view');
               }
             } else {
               // For regular blips, use existing view tracking
