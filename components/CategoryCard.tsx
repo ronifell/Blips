@@ -3,16 +3,21 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { CategoryWithBlipCount } from '../types/category';
+import { getCategoryGradient } from '../lib/constants/categoryColors';
 
 interface CategoryCardProps {
   category: CategoryWithBlipCount;
   onPress: () => void;
   onOpenInMap: () => void;
   onDelete?: () => void;
+  index?: number;
 }
 
-export default function CategoryCard({ category, onPress, onOpenInMap, onDelete }: CategoryCardProps) {
+export default function CategoryCard({ category, onPress, onOpenInMap, onDelete, index = 0 }: CategoryCardProps) {
   const isLocked = category.is_locked === true;
+
+  // Get professional gradient colors (auto-migrates old pastel colors)
+  const [primaryColor, secondaryColor] = getCategoryGradient(category.color);
 
   return (
     <TouchableOpacity
@@ -22,9 +27,9 @@ export default function CategoryCard({ category, onPress, onOpenInMap, onDelete 
       disabled={isLocked}
     >
       <LinearGradient
-        colors={[category.color, adjustColorBrightness(category.color, -20)]}
+        colors={[primaryColor, secondaryColor]}
         start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
+        end={{ x: 1.2, y: 1.2 }}
         style={styles.gradient}
       >
         <View style={[styles.content, isLocked && styles.lockedContent]}>
@@ -108,16 +113,16 @@ function adjustColorBrightness(hex: string, percent: number): string {
 
 const styles = StyleSheet.create({
   container: {
-    width: 143,
-    aspectRatio: 1,
-    marginRight: 12,
-    borderRadius: 16,
+    width: 158,
+    height: 158,
+    marginRight: 14,
+    borderRadius: 18,
     overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 4,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 6,
   },
   lockedContainer: {
     opacity: 0.7,

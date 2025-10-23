@@ -3,7 +3,7 @@ import { View, StyleSheet, TouchableOpacity, Text, Image, Alert, ActionSheetIOS,
 import { Video, ResizeMode } from 'expo-av';
 import { BlurView } from 'expo-blur';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
-import { incrementBlipViews, toggleLike, getBlipLikes, deleteBlip, updateBlip, toggleSaveBlip, isBlipSaved, getBlipViews } from '../../lib/services/blips';
+import { incrementBlipViews, toggleLike, getBlipLikes, deleteBlip, updateBlip, toggleSaveBlip, isBlipSaved, getBlipViews, trackBlipView } from '../../lib/services/blips';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import * as Location from 'expo-location';
@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { logger } from '@/lib/utils/logger';
 import { generateSignedUrl, extractFilePath } from '../../lib/services/storage';
 import CommentsBottomSheet from '../../components/CommentsBottomSheet';
+import ViewersListBottomSheet from '../../components/ViewersListBottomSheet';
 import { getBlipCommentCount } from '../../lib/services/comments';
 import { formatBlipTime } from '@/lib/utils/time';
 import { getUserCategories } from '../../services/categoryService';
@@ -54,6 +55,7 @@ export default function BlipViewer() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [signedVideoUrl, setSignedVideoUrl] = useState<string | null>(null);
   const [showComments, setShowComments] = useState(false);
+  const [showViewers, setShowViewers] = useState(false);
   const [commentCount, setCommentCount] = useState(0);
   const [blipVisibility, setBlipVisibility] = useState<string | null>(null);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
@@ -120,7 +122,62 @@ export default function BlipViewer() {
         // Check if this is the user's own blip
         const isOwnBlip = user?.id === ownerId;
 
-        // Get initial location
+        // Skip location check entirely for own blips, admins, or remote access
+        if (isOwnBlip || isAdmin || isRemoteAccess) {
+          // Load user avatar and blip visibility
+          if (userId) {
+            loadUserAvatar();
+          }
+
+          // Load blip visibility
+          if (blipId) {
+            loadBlipVisibility();
+          }
+
+          // Generate signed URL for secure video access
+          try {
+            const filePath = extractFilePath(videoUrl);
+            const signed = await generateSignedUrl(filePath, 3600); // 1 hour expiry
+            if (isMounted) {
+              setSignedVideoUrl(signed);
+            }
+            logger.log('✅ Signed URL generated successfully');
+          } catch (error) {
+            logger.error('❌ Error generating signed URL:', error);
+            // Fallback to original URL for backward compatibility
+            if (isMounted) {
+              setSignedVideoUrl(videoUrl);
+            }
+          }
+
+          // Increment view count when blip is viewed (only once)
+          if (blipId && !hasViewedBlip) {
+            incrementBlipViews(blipId);
+            trackBlipView(blipId); // Track who viewed this blip
+            await loadLikeData();
+            await loadCommentCount();
+            await loadViewCount();
+            await loadSaveStatus();
+            setHasViewedBlip(true);
+          }
+
+          // Load categories for own blips
+          if (isOwnBlip) {
+            await loadCategories();
+          }
+
+          // Data loaded successfully
+          setIsLoading(false);
+
+          // Auto-open comments if navigating from comment notification
+          if (openComments) {
+            setShowComments(true);
+          }
+
+          return; // Exit early, no location tracking needed
+        }
+
+        // For other users' blips: Get initial location
         const currentLocation = await Location.getCurrentPositionAsync({
           accuracy: Location.Accuracy.Balanced, // Changed from High to Balanced for better battery life
         });
@@ -209,6 +266,7 @@ export default function BlipViewer() {
         // Increment view count when blip is viewed (only once)
         if (blipId && !hasViewedBlip) {
           incrementBlipViews(blipId);
+          trackBlipView(blipId); // Track who viewed this blip
           await loadLikeData();
           await loadCommentCount();
           await loadViewCount();
@@ -627,13 +685,13 @@ export default function BlipViewer() {
               setShowCategoryModal(true);
               break;
             case 2:
-              await handleUpdatePrivacy(true, false);
+              await handleUpdatePrivacy('public');
               break;
             case 3:
-              await handleUpdatePrivacy(false, true);
+              await handleUpdatePrivacy('friends_only');
               break;
             case 4:
-              await handleUpdatePrivacy(false, false);
+              await handleUpdatePrivacy('private');
               break;
             case 5:
               handleDeleteBlip();
@@ -648,16 +706,16 @@ export default function BlipViewer() {
         [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Edit Category', onPress: () => setShowCategoryModal(true) },
-          { text: 'Make Public', onPress: () => handleUpdatePrivacy(true, false) },
-          { text: 'Make Friends Only', onPress: () => handleUpdatePrivacy(false, true) },
-          { text: 'Make Private', onPress: () => handleUpdatePrivacy(false, false) },
+          { text: 'Make Public', onPress: () => handleUpdatePrivacy('public') },
+          { text: 'Make Friends Only', onPress: () => handleUpdatePrivacy('friends_only') },
+          { text: 'Make Private', onPress: () => handleUpdatePrivacy('private') },
           { text: 'Delete Blip', style: 'destructive', onPress: handleDeleteBlip },
         ]
       );
     }
   };
 
-  const handleUpdatePrivacy = async (isPublic: boolean, friendsOnly: boolean) => {
+  const handleUpdatePrivacy = async (visibility: 'public' | 'friends_only' | 'private') => {
     // Light haptic feedback for privacy update
     try {
       await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -666,7 +724,7 @@ export default function BlipViewer() {
     }
 
     try {
-      await updateBlip(blipId, { is_public: isPublic, friends_only: friendsOnly });
+      await updateBlip(blipId, { visibility });
 
       // Success haptic feedback
       try {
@@ -951,13 +1009,22 @@ export default function BlipViewer() {
             <Text style={styles.actionCount}>{commentCount}</Text>
           </TouchableOpacity>
 
-          {/* View count */}
-          <View style={styles.actionButton}>
-            <View style={styles.actionIconContainer}>
-              <Text style={styles.actionIcon}>👀</Text>
+          {/* View count - tappable for owner to see viewer list */}
+          {user?.id === userId ? (
+            <TouchableOpacity style={styles.actionButton} onPress={() => setShowViewers(true)}>
+              <View style={styles.actionIconContainer}>
+                <Text style={styles.actionIcon}>👀</Text>
+              </View>
+              <Text style={styles.actionCount}>{viewCount}</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={styles.actionButton}>
+              <View style={styles.actionIconContainer}>
+                <Text style={styles.actionIcon}>👀</Text>
+              </View>
+              <Text style={styles.actionCount}>{viewCount}</Text>
             </View>
-            <Text style={styles.actionCount}>{viewCount}</Text>
-          </View>
+          )}
 
           {/* Download button - only for own blips */}
           {user?.id === userId && (
@@ -1132,6 +1199,14 @@ export default function BlipViewer() {
         blipLongitude={blipLongitude}
         isRemoteAccess={isRemoteAccess}
         initialCommentId={initialCommentId}
+      />
+
+      {/* Viewers List Bottom Sheet */}
+      <ViewersListBottomSheet
+        visible={showViewers}
+        onClose={() => setShowViewers(false)}
+        blipId={blipId}
+        blipOwnerId={userId}
       />
     </View>
   );

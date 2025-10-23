@@ -55,25 +55,48 @@ export default function LoginScreen() {
       if (!loginEmail.includes('@')) {
         // Look up email by username
         logger.log('🔐 [Login] Looking up email for username:', loginEmail);
-        const { data: userData, error: userError } = await supabase
+
+        // Add 5-second timeout to username lookup query
+        const lookupPromise = supabase
           .from('users')
           .select('email')
           .eq('username', loginEmail)
           .maybeSingle();
 
-        if (userError) {
-          logger.error('🔐 [Login] Error looking up username:', userError);
-          Alert.alert('Sign In Failed', `Database error: ${userError.message}`);
-          setIsLoading(false);
-          return;
-        }
+        const timeoutPromise = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Username lookup timeout')), 5000)
+        );
 
-        if (userData?.email) {
-          logger.log('🔐 [Login] Found email for username:', userData.email);
-          loginEmail = userData.email;
-        } else {
-          logger.warn('🔐 [Login] Username not found in database:', loginEmail);
-          Alert.alert('Sign In Failed', `Username "${loginEmail}" not found. Please check your username or use your email address.`);
+        try {
+          const { data: userData, error: userError } = await Promise.race([
+            lookupPromise,
+            timeoutPromise
+          ]);
+
+          if (userError) {
+            logger.error('🔐 [Login] Error looking up username:', userError);
+            Alert.alert('Sign In Failed', `Database error: ${userError.message}`);
+            setIsLoading(false);
+            return;
+          }
+
+          if (userData?.email) {
+            logger.log('🔐 [Login] Found email for username:', userData.email);
+            loginEmail = userData.email;
+          } else {
+            logger.warn('🔐 [Login] Username not found in database:', loginEmail);
+            Alert.alert('Sign In Failed', `Username "${loginEmail}" not found. Please check your username or use your email address.`);
+            setIsLoading(false);
+            return;
+          }
+        } catch (error: any) {
+          if (error.message === 'Username lookup timeout') {
+            logger.error('🔐 [Login] Username lookup timed out after 5s');
+            Alert.alert('Sign In Failed', 'Login request timed out. Please check your connection and try again.');
+          } else {
+            logger.error('🔐 [Login] Unexpected error during username lookup:', error);
+            Alert.alert('Sign In Failed', 'An error occurred during login. Please try again.');
+          }
           setIsLoading(false);
           return;
         }
@@ -93,24 +116,45 @@ export default function LoginScreen() {
       if (data.user) {
         // Check if user is banned before allowing access
         logger.log('🔐 [Login] Checking ban status...');
-        const { data: userData, error: userError } = await supabase
+
+        // Add 5-second timeout to ban check query
+        const banCheckPromise = supabase
           .from('users')
           .select('is_banned, username')
           .eq('id', data.user.id)
           .maybeSingle();
 
-        if (userError) {
-          logger.error('🔐 [Login] Error checking ban status:', userError);
-          // Don't block login on database errors - let useBanCheck handle it
-          logger.log('🔐 [Login] Proceeding despite error, useBanCheck will handle ban detection');
-        }
+        const banCheckTimeout = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Ban check timeout')), 5000)
+        );
 
-        if (userData?.is_banned) {
-          logger.warn('🔐 [Login] User is banned');
-          // Don't navigate - let _layout.tsx show the ban modal
-          // The auth state change will trigger useBanCheck to show the modal
-          setIsLoading(false);
-          return;
+        try {
+          const { data: userData, error: userError } = await Promise.race([
+            banCheckPromise,
+            banCheckTimeout
+          ]);
+
+          if (userError) {
+            logger.error('🔐 [Login] Error checking ban status:', userError);
+            // Don't block login on database errors - let useBanCheck handle it
+            logger.log('🔐 [Login] Proceeding despite error, useBanCheck will handle ban detection');
+          }
+
+          if (userData?.is_banned) {
+            logger.warn('🔐 [Login] User is banned');
+            // Don't navigate - let _layout.tsx show the ban modal
+            // The auth state change will trigger useBanCheck to show the modal
+            setIsLoading(false);
+            return;
+          }
+        } catch (error: any) {
+          if (error.message === 'Ban check timeout') {
+            logger.warn('🔐 [Login] Ban check timed out after 5s, proceeding with login');
+            // Don't block login on timeout - let useBanCheck handle it later
+          } else {
+            logger.error('🔐 [Login] Unexpected error during ban check:', error);
+            // Don't block login on errors - let useBanCheck handle it
+          }
         }
 
         logger.log('🔐 [Login] User is not banned, login successful');

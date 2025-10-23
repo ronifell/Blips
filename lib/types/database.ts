@@ -24,7 +24,7 @@ export interface Blip {
   duration: number | null;
   views_count: number;
   is_public: boolean;
-  visibility: 'public' | 'friends_only';
+  visibility: 'public' | 'friends_only' | 'private';
   scheduled_at: string | null;
   delete_at: string | null;
   is_scheduled: boolean;
@@ -60,7 +60,7 @@ export interface CreateBlipInput {
   description?: string;
   duration?: number;
   thumbnail_url?: string;
-  visibility?: 'public' | 'friends_only';
+  visibility?: 'public' | 'friends_only' | 'private';
   scheduled_at?: string | null;
   delete_at?: string | null;
   is_scheduled?: boolean;

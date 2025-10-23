@@ -49,13 +49,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // OPTIMIZED: Load FULL user profile data on startup (username, avatar, admin status, verified)
   // This prevents every screen from making separate database queries
+  // CRITICAL FIX: Added 5-second timeout to prevent hanging on slow database queries
   const loadUserProfile = async (userId: string): Promise<boolean> => {
     try {
-      const { data, error } = await supabase
+      // Add 5-second timeout to user profile query
+      const profilePromise = supabase
         .from('users')
         .select('username, avatar_url, is_admin, is_verified')
         .eq('id', userId)
         .maybeSingle();
+
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Profile query timeout')), 5000)
+      );
+
+      const { data, error } = await Promise.race([
+        profilePromise,
+        timeoutPromise
+      ]);
 
       if (error) {
         logger.error('❌ [AuthContext] Error loading user profile:', error);
@@ -86,8 +97,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
       }
       return true;
-    } catch (error) {
-      logger.error('❌ [AuthContext] Failed to load user profile:', error);
+    } catch (error: any) {
+      if (error.message === 'Profile query timeout') {
+        logger.error('❌ [AuthContext] Profile query timed out after 5s');
+      } else {
+        logger.error('❌ [AuthContext] Failed to load user profile:', error);
+      }
       if (isMountedRef.current) {
         setIsAdmin(false);
         setUserProfile(null);
@@ -175,53 +190,87 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const initializeAuth = async () => {
       try {
-        // Safety timeout: Force show app after 3 seconds regardless of auth state
-        // This prevents indefinite black screens on slow networks or errors
-        safetyTimeoutId = setTimeout(() => {
-          if (!isMountedRef.current) return;
-          logger.warn('⏱️ [AuthContext] Safety timeout reached (3s), showing app anyway');
-          setIsReady(true);
-          setIsLoading(false);
-        }, 3000);
+        // Step 1: Get initial session (with quick 5-second timeout)
+        const getSessionPromise = supabase.auth.getSession();
+        const getSessionTimeout = new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('getSession timeout')), 5000)
+        );
 
-        // Step 1: Get initial session
-        const { data: { session: initialSession }, error } = await supabase.auth.getSession();
+        let initialSession = null;
+        try {
+          const { data: { session }, error } = await Promise.race([
+            getSessionPromise,
+            getSessionTimeout
+          ]);
+
+          if (error) {
+            logger.error('❌ [AuthContext] Error loading session:', error);
+          }
+          initialSession = session;
+        } catch (error) {
+          logger.warn('⏱️ [AuthContext] getSession timed out after 5s, showing app without session');
+          initialSession = null;
+        }
 
         logger.log('🔐 [AuthContext] Initial session loaded:', initialSession ? 'FOUND' : 'NOT FOUND');
 
-        if (error) {
-          logger.error('❌ [AuthContext] Error loading session:', error);
-        }
-
         if (!isMountedRef.current) return;
 
-        // Clear safety timeout since we got a response
-        if (safetyTimeoutId) {
-          clearTimeout(safetyTimeoutId);
-          safetyTimeoutId = null;
-        }
-
-        // Step 2: Update state (only if mounted)
-        currentSessionIdRef.current = initialSession?.user?.id || null;
-        setSession(initialSession);
-        setUser(initialSession?.user ?? null);
-        setIsReady(true);
-        setIsLoading(false); // Set loading to false immediately - don't block UI
-
-        // Step 3: If we have a session, validate it in background (non-blocking)
+        // Step 2: If we have a session, validate it BEFORE showing app
+        // CRITICAL FIX: This prevents "void profile" issue where expired session loads
         if (initialSession) {
-          logger.log('🔐 [AuthContext] Validating stored session in background...');
-          // Don't await - let session refresh happen in background
-          refreshSession().catch((error) => {
-            logger.warn('⚠️ [AuthContext] Background session validation failed, continuing with existing session:', error.message);
-            // App will continue to work with existing session
-          });
+          logger.log('🔐 [AuthContext] Found stored session, validating before showing app...');
+
+          // Set safety timeout ONLY for session validation (15 seconds)
+          // This is longer than refreshSession timeout (10s) to ensure refresh completes
+          safetyTimeoutId = setTimeout(() => {
+            if (!isMountedRef.current) return;
+            logger.warn('⏱️ [AuthContext] Session validation timeout (15s), clearing session and showing app');
+            // If we hit this, session is invalid - clear it
+            currentSessionIdRef.current = null;
+            setSession(null);
+            setUser(null);
+            setUserProfile(null);
+            setIsAdmin(false);
+            setIsReady(true);
+            setIsLoading(false);
+          }, 15000);
+
+          // BLOCKING: Wait for session refresh to complete before showing app
+          // This ensures we don't show expired sessions that cause "void profile"
+          await refreshSession();
+
+          // Clear safety timeout - validation completed successfully
+          if (safetyTimeoutId) {
+            clearTimeout(safetyTimeoutId);
+            safetyTimeoutId = null;
+          }
+
+          if (!isMountedRef.current) return;
+
+          logger.log('🔐 [AuthContext] Session validation complete, showing app');
+        } else {
+          logger.log('🔐 [AuthContext] No session found, showing app');
+          // No session, update state immediately
+          currentSessionIdRef.current = null;
+          setSession(null);
+          setUser(null);
         }
 
-        logger.log('🔐 [AuthContext] Auth initialization complete (session refresh in background)');
+        // Step 3: Show app after session is validated (or if no session exists)
+        setIsReady(true);
+        setIsLoading(false);
+
+        logger.log('🔐 [AuthContext] Auth initialization complete');
       } catch (error) {
         logger.error('❌ [AuthContext] Fatal error during auth initialization:', error);
         if (isMountedRef.current) {
+          // Clear any invalid session on fatal error
+          currentSessionIdRef.current = null;
+          setSession(null);
+          setUser(null);
+          setUserProfile(null);
+          setIsAdmin(false);
           setIsLoading(false);
           setIsReady(true);
         }
@@ -255,9 +304,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(newSession?.user ?? null);
       setIsLoading(false);
 
-      // Load user profile including admin status
+      // Load user profile including admin status (NON-BLOCKING to prevent login hangs)
+      // CRITICAL FIX: Removed await to prevent blocking auth state changes during login
       if (newSession?.user) {
-        await loadUserProfile(newSession.user.id);
+        loadUserProfile(newSession.user.id);
 
         // Register for push notifications in background (non-blocking)
         registerForPushNotificationsAsync(newSession.user.id);
@@ -281,19 +331,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   /**
-   * Refresh session when app comes to foreground (non-blocking)
+   * Refresh session when app comes to foreground
+   * NOTE: refreshSession() handles all timeout/error logic and state clearing internally
    */
   useEffect(() => {
     const subscription = AppState.addEventListener('change', async (nextAppState: AppStateStatus) => {
       if (!isMountedRef.current) return;
 
       if (appState.current.match(/inactive|background/) && nextAppState === 'active') {
-        logger.log('🔐 [AuthContext] App came to foreground, refreshing session in background...');
-        // Don't await - let app continue loading while refresh happens in background
-        refreshSession().catch((error) => {
-          logger.warn('⚠️ [AuthContext] Background session refresh failed, continuing with existing session:', error.message);
-          // App will continue to work with existing session
-        });
+        logger.log('🔐 [AuthContext] App came to foreground, refreshing session...');
+
+        // Only refresh if we have a session
+        if (session) {
+          // Call refreshSession - it handles all validation, timeout, and cleanup internally
+          // No need to show loading spinner or manually clear state
+          await refreshSession();
+        }
       }
       appState.current = nextAppState;
     });
@@ -301,7 +354,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       subscription.remove();
     };
-  }, []);
+  }, [session]);
 
   const setBypass = (bypassed: boolean) => {
     setIsBypassed(bypassed);

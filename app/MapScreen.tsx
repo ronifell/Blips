@@ -92,7 +92,7 @@ const ClusterMarker = React.memo(({ count, blips }: { count: number; blips: Blip
       // Batch fetch all users in a single query (PERFORMANCE FIX)
       const { data, error } = await supabase
         .from('users')
-        .select('id, avatar_url, username')
+        .select('id, avatar_url, username, is_verified')
         .in('id', uniqueUserIds);
 
       const elapsed = Date.now() - startTime;
@@ -229,6 +229,7 @@ const ClusterMarker = React.memo(({ count, blips }: { count: number; blips: Blip
 const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFriendsOnly, borderColor }: { blipId: string; userId: string; hasViewed?: boolean; isScheduled?: boolean; isFriendsOnly?: boolean; borderColor?: string }) => {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [username, setUsername] = useState<string>('');
+  const [isVerified, setIsVerified] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState(true);
   const scaleAnim = useRef(new Animated.Value(0)).current;
 
@@ -248,13 +249,14 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFrien
     try {
       const { data } = await supabase
         .from('users')
-        .select('avatar_url, username')
+        .select('avatar_url, username, is_verified')
         .eq('id', userId)
         .single();
 
       if (data) {
         setAvatarUrl(data.avatar_url);
         setUsername(data.username || '');
+        setIsVerified(data.is_verified || false);
       }
     } finally {
       setIsLoading(false);
@@ -290,7 +292,7 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFrien
               <Image
                 source={{ uri: avatarUrl }}
                 style={styles.avatarImage}
-                cachePolicy="memory-disk"
+                cachePolicy="memory"
               />
             ) : (
               <Text style={styles.avatarText}>
@@ -326,7 +328,7 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFrien
 
 // ClusterBlipItem component for modal list
 function ClusterBlipItem({ blip, onPress, likeCount }: { blip: BlipWithDistance; onPress: () => void; likeCount?: number }) {
-  const [userData, setUserData] = useState<{ username: string; avatar_url: string | null } | null>(null);
+  const [userData, setUserData] = useState<{ username: string; avatar_url: string | null; is_verified: boolean } | null>(null);
   const [commentCount, setCommentCount] = useState<number>(0);
 
   useEffect(() => {
@@ -338,7 +340,7 @@ function ClusterBlipItem({ blip, onPress, likeCount }: { blip: BlipWithDistance;
       // Load user data
       const { data } = await supabase
         .from('users')
-        .select('username, avatar_url')
+        .select('username, avatar_url, is_verified')
         .eq('id', blip.user_id)
         .single();
 
@@ -376,7 +378,12 @@ function ClusterBlipItem({ blip, onPress, likeCount }: { blip: BlipWithDistance;
         )}
       </View>
       <View style={styles.clusterBlipInfo}>
-        <Text style={styles.clusterBlipUsername}>@{userData?.username || 'Loading...'}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <Text style={styles.clusterBlipUsername}>@{userData?.username || 'Loading...'}</Text>
+          {userData?.is_verified && (
+            <MaterialCommunityIcons name="check-decagram" size={14} color="#1DA1F2" />
+          )}
+        </View>
         <View style={styles.clusterBlipMeta}>
           <Ionicons name="eye-outline" size={14} color="#666" />
           <Text style={styles.clusterBlipViews}> {blip.views_count}</Text>
@@ -2129,8 +2136,8 @@ export default function MapScreen() {
           if (tab === 'home') {
             handleHomePress();
           } else if (tab === 'explore') {
-            // Explore functionality - placeholder for now
-            logger.log('Explore tab pressed');
+            // Navigate to explorer page
+            router.push('/tabs/explorer');
           } else if (tab === 'people') {
             // Navigate to people search page
             router.push('/people');

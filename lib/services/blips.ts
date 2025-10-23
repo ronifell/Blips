@@ -152,8 +152,9 @@ export async function getNearbyBlips(
     // Fetch blips with optimized columns (keep video_url and thumbnail_url for playback)
     // Only exclude blips scheduled for the future (not blips whose scheduled time has passed)
     // Removed only: title, description, duration (not needed for map/playback)
+    // PERFORMANCE FIX: Removed user:users(is_private) JOIN to avoid RLS performance issues
     const now = new Date().toISOString();
-    const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,scheduled_at,video_url,thumbnail_url,user:users(is_private),category:categories(name)&or=(scheduled_at.is.null,scheduled_at.lte.${now})&limit=30`;
+    const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,scheduled_at,video_url,thumbnail_url,category:categories(name)&or=(scheduled_at.is.null,scheduled_at.lte.${now})&order=created_at.desc&limit=30`;
 
     const response = await fetch(url, {
       method: 'GET',
@@ -170,6 +171,46 @@ export async function getNearbyBlips(
 
     let allBlips: any[] = await response.json();
     logger.log('✅ [getNearbyBlips] Query returned blips:', allBlips.length);
+
+    // PERFORMANCE FIX: Fetch user privacy settings in a separate batch query
+    // This avoids slow JOINs with RLS policies on the users table
+    const uniqueUserIds = [...new Set(allBlips.map(b => b.user_id))];
+    const userPrivacyMap = new Map<string, boolean>();
+
+    if (uniqueUserIds.length > 0) {
+      try {
+        const userIdsFilter = uniqueUserIds.map(id => `id.eq.${id}`).join(',');
+        const usersUrl = `${supabaseUrl}/rest/v1/users?select=id,is_private&or=(${userIdsFilter})`;
+
+        const usersResponse = await fetch(usersUrl, {
+          method: 'GET',
+          headers: {
+            'apikey': anonKey,
+            'Authorization': `Bearer ${userToken || anonKey}`,
+            'Content-Type': 'application/json',
+          },
+        });
+
+        if (usersResponse.ok) {
+          const usersData = await usersResponse.json();
+          usersData.forEach((u: any) => {
+            userPrivacyMap.set(u.id, u.is_private === true);
+          });
+          logger.log('✅ [getNearbyBlips] Fetched privacy settings for', userPrivacyMap.size, 'users');
+        }
+      } catch (error) {
+        logger.error('Error fetching user privacy settings:', error);
+        // Continue without privacy data - will default to public
+      }
+    }
+
+    // Add user privacy data to blips
+    allBlips = allBlips.map(blip => ({
+      ...blip,
+      user: {
+        is_private: userPrivacyMap.get(blip.user_id) || false
+      }
+    }));
 
     // Get user's friend IDs if authenticated
     let friendIds: Set<string> = new Set();
@@ -906,6 +947,135 @@ export async function getSavedBlips(): Promise<Blip[]> {
     return filteredBlips;
   } catch (error) {
     logger.error('Error in getSavedBlips:', error);
+    return [];
+  }
+}
+
+/**
+ * Track a blip view (one view per user per blip)
+ * Uses upsert to avoid duplicate entries
+ */
+export async function trackBlipView(blipId: string): Promise<boolean> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      return false;
+    }
+
+    // Don't track views on own blips
+    const { data: blip } = await supabase
+      .from('blips')
+      .select('user_id')
+      .eq('id', blipId)
+      .single();
+
+    if (blip && blip.user_id === user.id) {
+      return false; // Don't track owner's views
+    }
+
+    // Upsert the view (insert if new, update viewed_at if exists)
+    const { error } = await supabase
+      .from('blip_views')
+      .upsert(
+        {
+          blip_id: blipId,
+          viewer_id: user.id,
+          viewed_at: new Date().toISOString(),
+        },
+        {
+          onConflict: 'blip_id,viewer_id',
+        }
+      );
+
+    if (error) {
+      logger.error('Error tracking blip view:', error);
+      return false;
+    }
+
+    return true;
+  } catch (error) {
+    logger.error('Error in trackBlipView:', error);
+    return false;
+  }
+}
+
+export interface BlipViewer {
+  id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  is_verified: boolean;
+  is_private: boolean;
+  viewed_at: string;
+}
+
+/**
+ * Get all viewers for a blip (only accessible by blip owner)
+ */
+export async function getBlipViewers(blipId: string): Promise<BlipViewer[]> {
+  try {
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      return [];
+    }
+
+    // Verify the user owns this blip (RLS will also enforce this)
+    const { data: blip } = await supabase
+      .from('blips')
+      .select('user_id')
+      .eq('id', blipId)
+      .single();
+
+    if (!blip || blip.user_id !== user.id) {
+      logger.error('User is not the owner of this blip');
+      return [];
+    }
+
+    // Fetch viewers with their profile information
+    const { data, error } = await supabase
+      .from('blip_views')
+      .select(`
+        viewer_id,
+        viewed_at,
+        users!blip_views_viewer_id_fkey (
+          id,
+          username,
+          display_name,
+          avatar_url,
+          is_verified,
+          is_private
+        )
+      `)
+      .eq('blip_id', blipId)
+      .order('viewed_at', { ascending: false });
+
+    if (error) {
+      logger.error('Error fetching blip viewers:', error);
+      return [];
+    }
+
+    if (!data) {
+      return [];
+    }
+
+    // Transform the data to match BlipViewer interface
+    const viewers: BlipViewer[] = data
+      .filter((view: any) => view.users) // Filter out deleted users
+      .map((view: any) => ({
+        id: view.users.id,
+        username: view.users.username,
+        display_name: view.users.display_name,
+        avatar_url: view.users.avatar_url,
+        is_verified: view.users.is_verified || false,
+        is_private: view.users.is_private || false,
+        viewed_at: view.viewed_at,
+      }));
+
+    return viewers;
+  } catch (error) {
+    logger.error('Error in getBlipViewers:', error);
     return [];
   }
 }
