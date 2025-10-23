@@ -4,6 +4,7 @@ import { Video, ResizeMode } from 'expo-av';
 import { BlurView } from 'expo-blur';
 import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { incrementBlipViews, toggleLike, getBlipLikes, deleteBlip, updateBlip, toggleSaveBlip, isBlipSaved, getBlipViews, trackBlipView } from '../../lib/services/blips';
+import { recordDropView } from '../../lib/services/admin-drops';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import * as Location from 'expo-location';
@@ -159,16 +160,15 @@ export default function BlipViewer() {
           // Track views differently for admin drops vs regular blips
           if (blipId && !hasViewedBlip) {
             if (isAdminDrop) {
-              // For admin drops, track view in admin_drop_views table
+              // For admin drops, track view in admin_drop_views table and increment counter
               if (user) {
                 try {
-                  await supabase
-                    .from('admin_drop_views')
-                    .insert({
-                      admin_drop_id: blipId,
-                      viewer_id: user.id,
-                    });
-                  logger.log('✅ Admin drop view tracked');
+                  const success = await recordDropView(blipId, user.id);
+                  if (success) {
+                    logger.log('✅ Admin drop view tracked and counter incremented');
+                  } else {
+                    logger.log('ℹ️ User has already viewed this admin drop');
+                  }
                 } catch (error) {
                   logger.error('❌ Error tracking admin drop view:', error);
                 }
