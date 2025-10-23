@@ -30,6 +30,12 @@ yarn-error.*
 .DS_Store
 *.pem
 
+# Editor temp files
+*.swp
+*.swo
+*~
+*.backup
+
 # local env files
 .env
 .env*.local
