@@ -69,6 +69,7 @@ export default function BlipViewer() {
   const [videoReplyCount, setVideoReplyCount] = useState(0);
   const [canReply, setCanReply] = useState(false);
   const [remainingReplies, setRemainingReplies] = useState(0);
+  const [allowVideoReplies, setAllowVideoReplies] = useState(true);
 
   // Check if this is an admin drop (watch-only mode)
   const isAdminDrop = userId === 'admin' || username === 'Blips Admin' || username === 'Blips';
@@ -144,6 +145,9 @@ export default function BlipViewer() {
             if (blipId) {
               loadBlipVisibility();
             }
+
+            // Always load video reply data for regular blips (admins can send video replies)
+            await loadVideoReplyData();
           }
 
           // Generate signed URL for secure video access
@@ -191,7 +195,6 @@ export default function BlipViewer() {
               await loadCommentCount();
               await loadViewCount();
               await loadSaveStatus();
-              await loadVideoReplyData();
             }
             setHasViewedBlip(true);
           }
@@ -475,12 +478,17 @@ export default function BlipViewer() {
   const loadBlipVisibility = async () => {
     const { data } = await supabase
       .from('blips')
-      .select('visibility')
+      .select('visibility, allow_video_replies')
       .eq('id', blipId)
       .single();
 
-    if (data?.visibility) {
-      setBlipVisibility(data.visibility);
+    if (data) {
+      if (data.visibility) {
+        setBlipVisibility(data.visibility);
+      }
+      if (data.allow_video_replies !== undefined) {
+        setAllowVideoReplies(data.allow_video_replies);
+      }
     }
   };
 
@@ -794,10 +802,49 @@ export default function BlipViewer() {
     }
   };
 
+  const handleToggleVideoReplies = async () => {
+    // Light haptic feedback for video reply toggle
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    const newValue = !allowVideoReplies;
+
+    try {
+      const { error } = await supabase
+        .from('blips')
+        .update({ allow_video_replies: newValue })
+        .eq('id', blipId);
+
+      if (error) throw error;
+
+      // Success haptic feedback
+      try {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (error) {
+        // Haptics may not be available on all devices
+      }
+
+      setAllowVideoReplies(newValue);
+      Alert.alert(
+        'Success',
+        newValue ? 'Video replies are now enabled' : 'Video replies are now disabled'
+      );
+    } catch (error) {
+      logger.error('Error toggling video replies:', error);
+      Alert.alert('Error', 'Failed to update video reply settings');
+    }
+  };
+
   const handleBlipMenu = () => {
+    const videoReplyToggleText = allowVideoReplies ? 'Turn Off Video Replies' : 'Turn On Video Replies';
+
     const options = [
       'Cancel',
       'Edit Category',
+      videoReplyToggleText,
       'Make Public',
       'Make Friends Only',
       'Make Private',
@@ -808,7 +855,7 @@ export default function BlipViewer() {
       ActionSheetIOS.showActionSheetWithOptions(
         {
           options,
-          destructiveButtonIndex: 5,
+          destructiveButtonIndex: 6,
           cancelButtonIndex: 0,
         },
         async (buttonIndex) => {
@@ -817,15 +864,18 @@ export default function BlipViewer() {
               setShowCategoryModal(true);
               break;
             case 2:
-              await handleUpdatePrivacy('public');
+              await handleToggleVideoReplies();
               break;
             case 3:
-              await handleUpdatePrivacy('friends_only');
+              await handleUpdatePrivacy('public');
               break;
             case 4:
-              await handleUpdatePrivacy('private');
+              await handleUpdatePrivacy('friends_only');
               break;
             case 5:
+              await handleUpdatePrivacy('private');
+              break;
+            case 6:
               handleDeleteBlip();
               break;
           }
@@ -838,6 +888,7 @@ export default function BlipViewer() {
         [
           { text: 'Cancel', style: 'cancel' },
           { text: 'Edit Category', onPress: () => setShowCategoryModal(true) },
+          { text: videoReplyToggleText, onPress: handleToggleVideoReplies },
           { text: 'Make Public', onPress: () => handleUpdatePrivacy('public') },
           { text: 'Make Friends Only', onPress: () => handleUpdatePrivacy('friends_only') },
           { text: 'Make Private', onPress: () => handleUpdatePrivacy('private') },
@@ -1143,7 +1194,7 @@ export default function BlipViewer() {
             </TouchableOpacity>
 
             {/* Video Reply button - only for non-owners within 100ft */}
-            {user?.id !== userId && distanceInFeet <= 100 && canReply && (
+            {user?.id !== userId && distanceInFeet <= 100 && canReply && allowVideoReplies && (
               <TouchableOpacity style={styles.actionButton} onPress={handleVideoReply}>
                 <View style={styles.actionIconContainer}>
                   <Text style={styles.actionIcon}>🎥</Text>
