@@ -3,13 +3,16 @@ import { AdminDrop, CreateAdminDropInput, UpdateAdminDropInput } from '../../typ
 import { logger } from '../utils/logger';
 
 /**
- * Create a new admin drop
+ * Create a new admin drop using the Edge Function
+ * This ensures notifications are sent to nearby users
  */
 export async function createAdminDrop(input: CreateAdminDropInput): Promise<AdminDrop | null> {
   try {
-    const { data, error } = await supabase
-      .from('admin_drops')
-      .insert({
+    logger.log('📦 Creating admin drop via Edge Function...');
+
+    // Call the Edge Function which handles both drop creation AND notifications
+    const { data, error } = await supabase.functions.invoke('create-admin-drop', {
+      body: {
         latitude: input.latitude,
         longitude: input.longitude,
         media_url: input.media_url || null,
@@ -25,16 +28,19 @@ export async function createAdminDrop(input: CreateAdminDropInput): Promise<Admi
         expires_at: input.expires_at || null,
         notification_message: input.notification_message || null,
         notification_radius_miles: input.notification_radius_miles || 5.0,
-      })
-      .select()
-      .single();
+        created_by: input.created_by || null,
+      },
+    });
 
     if (error) {
       logger.error('Error creating admin drop:', error);
       throw error;
     }
 
-    return data;
+    logger.log('✅ Admin drop created successfully');
+    logger.log(`📬 Notifications sent: ${data.notificationsSent || 0}`);
+
+    return data.drop;
   } catch (error) {
     logger.error('Failed to create admin drop:', error);
     return null;

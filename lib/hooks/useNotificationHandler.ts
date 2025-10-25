@@ -128,6 +128,18 @@ export function useNotificationHandler() {
           }
           break;
 
+        case 'nearby_admin_drop':
+          // Navigate to map and focus on the admin drop
+          if (data.dropId) {
+            router.push({
+              pathname: '/MapScreen',
+              params: {
+                focusDropId: data.dropId,
+              },
+            });
+          }
+          break;
+
         default:
           logger.log('Unknown notification type:', type);
           break;

@@ -39,6 +39,7 @@ export default function BlipViewer() {
   const initialCommentId = params.initialCommentId as string;
   const createdAt = params.createdAt as string;
   const openComments = params.openComments === 'true';
+  const dropRadius = params.dropRadius ? parseFloat(params.dropRadius as string) : null; // Custom radius for admin drops (in feet)
 
   const [likeCount, setLikeCount] = useState(0);
   const [isLiked, setIsLiked] = useState(false);
@@ -272,12 +273,15 @@ export default function BlipViewer() {
           ? `${(feet / 5280).toFixed(1)} miles`
           : `${feet}ft`;
 
+        // Determine the required radius - use custom radius for admin drops, otherwise default to 100ft
+        const requiredRadius = isAdminDrop && dropRadius ? dropRadius : 100;
+
         // Only check distance if it's NOT the user's own blip AND user is NOT an admin AND NOT remote access
-        if (!isOwnBlip && !isAdmin && !isRemoteAccess && feet > 100) {
+        if (!isOwnBlip && !isAdmin && !isRemoteAccess && feet > requiredRadius) {
           setCanView(false);
           Alert.alert(
             'Too Far Away',
-            `You must be within 100ft of this blip to watch it. You are currently ${formattedDistance} away.`,
+            `You must be within ${requiredRadius}ft of this ${isAdminDrop ? 'drop' : 'blip'} to watch it. You are currently ${formattedDistance} away.`,
             [
               {
                 text: 'Get Directions',
@@ -358,8 +362,11 @@ export default function BlipViewer() {
               const updatedFeet = Math.round(updatedDistanceMeters * 3.28084);
               setDistanceInFeet(updatedFeet);
 
+              // Determine the required radius - use custom radius for admin drops, otherwise default to 100ft
+              const requiredRadius = isAdminDrop && dropRadius ? dropRadius : 100;
+
               // Check if user moved too far away - only show alert once
-              if (updatedFeet > 100 && !hasShownTooFarAlert) {
+              if (updatedFeet > requiredRadius && !hasShownTooFarAlert) {
                 setCanView(false);
                 setHasShownTooFarAlert(true);
 
@@ -370,7 +377,7 @@ export default function BlipViewer() {
 
                 Alert.alert(
                   'Too Far Away',
-                  `You moved too far from this blip. You are currently ${formattedDistance} away.`,
+                  `You moved too far from this ${isAdminDrop ? 'drop' : 'blip'}. You are currently ${formattedDistance} away.`,
                   [
                     {
                       text: 'Get Directions',

@@ -368,3 +368,64 @@ export async function notifyNearbyFriendsOfNewBlip(
     // Don't throw - notification failure shouldn't break blip creation
   }
 }
+
+/**
+ * Send notifications to ALL users nearby when an admin drop is created
+ * Similar to friend notifications, but no friend requirement and uses configurable radius
+ */
+export async function notifyNearbyUsersOfAdminDrop(
+  dropId: string,
+  dropLat: number,
+  dropLon: number,
+  notificationRadiusMiles: number,
+  notificationMessage: string
+): Promise<void> {
+  try {
+    // Get all users' last known locations (only recent ones - within last 4 hours)
+    const fourHoursAgo = new Date();
+    fourHoursAgo.setHours(fourHoursAgo.getHours() - 4);
+
+    const { data: userLocations } = await supabase
+      .from('users')
+      .select('id, username, last_known_lat, last_known_lon, last_location_update')
+      .not('last_known_lat', 'is', null)
+      .not('last_known_lon', 'is', null)
+      .gte('last_location_update', fourHoursAgo.toISOString());
+
+    if (!userLocations || userLocations.length === 0) {
+      logger.log('No users with recent location data');
+      return;
+    }
+
+    // Find users within the specified radius and send notifications
+    let notificationsSent = 0;
+    for (const user of userLocations) {
+      const distance = calculateDistance(
+        dropLat,
+        dropLon,
+        user.last_known_lat!,
+        user.last_known_lon!
+      );
+
+      if (distance <= notificationRadiusMiles) {
+        await sendPushNotification(
+          user.id,
+          '🎁 New Drop Nearby!',
+          notificationMessage || `A new drop is ${distance.toFixed(1)} miles from you`,
+          {
+            type: 'nearby_admin_drop',
+            dropId,
+            distance: distance.toFixed(1),
+            isAdminDrop: true,
+          }
+        );
+        notificationsSent++;
+      }
+    }
+
+    logger.log(`✅ Sent ${notificationsSent} nearby user notifications for admin drop`);
+  } catch (error) {
+    logger.error('Error notifying nearby users of admin drop:', error);
+    // Don't throw - notification failure shouldn't break drop creation
+  }
+}

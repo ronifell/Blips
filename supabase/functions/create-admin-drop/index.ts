@@ -89,10 +89,18 @@ async function notifyNearbyUsersOfAdminDrop(
       return 0;
     }
 
+    console.log(`📍 Drop location: [${dropLat}, ${dropLon}], Radius: ${notificationRadiusMiles} miles`);
+    console.log(`👥 Checking ${userLocations.length} users with recent location data:`);
+
     // Find users within the specified radius and send notifications
     let notificationsSent = 0;
+    const notificationDetails: any[] = [];
+
     for (const user of userLocations) {
-      if (!user.push_token) continue; // Skip if no push token
+      if (!user.push_token) {
+        console.log(`  ⏭️  ${user.username || user.id}: No push token`);
+        continue;
+      }
 
       const distance = calculateDistance(
         dropLat,
@@ -101,7 +109,12 @@ async function notifyNearbyUsersOfAdminDrop(
         user.last_known_lon!
       );
 
-      if (distance <= notificationRadiusMiles) {
+      const userInfo = `${user.username || user.id} at [${user.last_known_lat}, ${user.last_known_lon}]`;
+      const isWithinRadius = distance <= notificationRadiusMiles;
+
+      console.log(`  ${isWithinRadius ? '✅' : '❌'} ${userInfo}: ${distance.toFixed(2)} miles ${isWithinRadius ? '(SENT)' : '(TOO FAR)'}`);
+
+      if (isWithinRadius) {
         await sendPushNotification(
           user.push_token,
           '🎁 New Drop Nearby!',
@@ -114,10 +127,18 @@ async function notifyNearbyUsersOfAdminDrop(
           }
         );
         notificationsSent++;
+        notificationDetails.push({
+          username: user.username || user.id,
+          distance: distance.toFixed(2),
+          location: [user.last_known_lat, user.last_known_lon]
+        });
       }
     }
 
-    console.log(`✅ Sent ${notificationsSent} nearby user notifications for admin drop`);
+    console.log(`\n📬 Notification Summary:`);
+    console.log(`   Total sent: ${notificationsSent}`);
+    console.log(`   Recipients:`, JSON.stringify(notificationDetails, null, 2));
+
     return notificationsSent;
   } catch (error) {
     console.error('Error notifying nearby users of admin drop:', error);

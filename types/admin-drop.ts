@@ -42,6 +42,7 @@ export interface CreateAdminDropInput {
   expires_at?: string | null;
   notification_message?: string;
   notification_radius_miles?: number; // 0.1 to 100 miles
+  created_by?: string; // User ID of the admin creating the drop
 }
 
 export interface UpdateAdminDropInput {

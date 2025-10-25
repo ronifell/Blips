@@ -611,6 +611,7 @@ export default function MapScreen() {
   const mapRegionDebounceRef = useRef<NodeJS.Timeout | null>(null);
   const isInitialLoadRef = useRef(true);
   const lastFocusedBlipIdRef = useRef<string | null>(null);
+  const lastFocusedDropIdRef = useRef<string | null>(null);
   const refetchDebounceRef = useRef<NodeJS.Timeout | null>(null);
   const isUserDragRef = useRef(false); // Track if region change is from user interaction
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
@@ -691,6 +692,37 @@ export default function MapScreen() {
       }
     }
   }, [params.focusBlipId, blips]);
+
+  // Handle focus on specific admin drop from notification
+  // Only zoom ONCE per notification - don't re-zoom when adminDrops array changes
+  useEffect(() => {
+    const focusDropId = params.focusDropId as string;
+
+    // Skip if no focusDropId or if we've already focused on this drop
+    if (!focusDropId || lastFocusedDropIdRef.current === focusDropId) {
+      return;
+    }
+
+    if (mapRef.current) {
+      // Find the drop in the list
+      const targetDrop = adminDrops.find(d => d.id === focusDropId);
+
+      if (targetDrop) {
+        logger.log('🎯 Focusing on admin drop (one-time):', focusDropId);
+
+        // Animate map to drop location with zoom
+        mapRef.current.animateToRegion({
+          latitude: targetDrop.latitude,
+          longitude: targetDrop.longitude,
+          latitudeDelta: 0.005, // Zoomed in view
+          longitudeDelta: 0.005,
+        }, 1000); // 1 second animation
+
+        // Mark this drop as focused so we don't focus again
+        lastFocusedDropIdRef.current = focusDropId;
+      }
+    }
+  }, [params.focusDropId, adminDrops]);
 
   // Refetch blips when Recently Viewed filter is toggled
   useEffect(() => {
@@ -1916,6 +1948,7 @@ export default function MapScreen() {
                   distance: '0',
                   createdAt: drop.created_at,
                   isRemoteAccess: 'false',
+                  dropRadius: drop.radius.toString(), // Custom radius for admin drops (in feet)
                 },
               });
             }}
