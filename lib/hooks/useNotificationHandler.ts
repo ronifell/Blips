@@ -140,6 +140,11 @@ export function useNotificationHandler() {
           }
           break;
 
+        case 'video_reply':
+          // Navigate to video replies tab in notifications
+          router.push('/tabs/notifications?tab=video-replies');
+          break;
+
         default:
           logger.log('Unknown notification type:', type);
           break;

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, Modal, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, ActivityIndicator, Modal, ScrollView, Switch } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Video, ResizeMode } from 'expo-av';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -23,7 +23,7 @@ export default function RecordScreen() {
   const [recordingTime, setRecordingTime] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [facing, setFacing] = useState<'back' | 'front'>('back');
+  const [facing, setFacing] = useState<'back' | 'front'>('front');
   const [zoom, setZoom] = useState(0);
   const [selectedPrivacy, setSelectedPrivacy] = useState<'public' | 'friends_only' | null>(null);
   const [showPostOptionsModal, setShowPostOptionsModal] = useState(false);
@@ -32,6 +32,7 @@ export default function RecordScreen() {
   const [capturedLocation, setCapturedLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [allowVideoReplies, setAllowVideoReplies] = useState(true);
   // New camera features
   const [flashMode, setFlashMode] = useState<'off' | 'on' | 'auto' | 'torch'>('off');
   const [showGrid, setShowGrid] = useState(false);
@@ -485,7 +486,7 @@ export default function RecordScreen() {
       logger.log('File path:', filePath); // For future signed URL implementation
 
       logger.log('Creating blip in database...');
-      // Save blip to database with visibility and category
+      // Save blip to database with visibility, category, and video replies setting
       await createBlip({
         video_url: videoUrl,
         thumbnail_url: thumbnailUrl,
@@ -494,7 +495,8 @@ export default function RecordScreen() {
         duration: recordingTime,
         visibility: selectedPrivacy,
         is_scheduled: false,
-        category_id: selectedCategory || undefined, // Include selected category
+        category_id: selectedCategory || undefined,
+        allow_video_replies: allowVideoReplies,
       });
 
       // CLEANUP: Delete original recorded video file
@@ -515,7 +517,7 @@ export default function RecordScreen() {
 
       logger.log('Blip created successfully, navigating home...');
       // Navigate back to home screen - the map will auto-refresh via useFocusEffect
-      router.replace('/tabs');
+      router.dismissAll();
     } catch (error) {
       logger.error('Error uploading blip:', error);
       const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
@@ -687,6 +689,31 @@ export default function RecordScreen() {
                   </ScrollView>
                 </View>
               )}
+
+              {/* Allow Video Replies Toggle */}
+              <View style={styles.videoRepliesSection}>
+                <View style={styles.videoRepliesRow}>
+                  <View style={styles.videoRepliesTextContainer}>
+                    <Text style={styles.videoRepliesTitle}>Allow Video Replies</Text>
+                    <Text style={styles.videoRepliesSubtext}>
+                      Let others send you video replies to this blip
+                    </Text>
+                  </View>
+                  <Switch
+                    value={allowVideoReplies}
+                    onValueChange={async (value) => {
+                      try {
+                        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      } catch (error) {
+                        // Haptics may not be available on all devices
+                      }
+                      setAllowVideoReplies(value);
+                    }}
+                    trackColor={{ false: '#767577', true: '#FF6B9D' }}
+                    thumbColor='#fff'
+                  />
+                </View>
+              </View>
 
               {/* Schedule Button */}
               <TouchableOpacity
@@ -1231,5 +1258,31 @@ const styles = StyleSheet.create({
   },
   flipFeedbackText: {
     fontSize: 50,
+  },
+  videoRepliesSection: {
+    marginTop: 12,
+    marginBottom: 20,
+  },
+  videoRepliesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#2C2C2E',
+    borderRadius: 12,
+    padding: 16,
+  },
+  videoRepliesTextContainer: {
+    flex: 1,
+    marginRight: 12,
+  },
+  videoRepliesTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#fff',
+    marginBottom: 4,
+  },
+  videoRepliesSubtext: {
+    fontSize: 13,
+    color: '#999',
   },
 });

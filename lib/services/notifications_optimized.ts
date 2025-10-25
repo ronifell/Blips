@@ -13,6 +13,7 @@ import { logger } from '../utils/logger';
  * - Pending friend requests
  * - New comments on blips
  * - Unread messages (by conversation)
+ * - Unread video replies
  */
 export async function getUnreadCounts(userId: string): Promise<{
   notifications: number;
@@ -108,7 +109,20 @@ export async function getUnreadCounts(userId: string): Promise<{
       queries.push(Promise.resolve({ count: 0 }));
     }
 
-    // Query 5: Unread messages (only if user has conversations)
+    // Query 5: Unread video replies on user's blips (only if user has blips)
+    if (blipIds.length > 0) {
+      queries.push(
+        supabase
+          .from('video_replies')
+          .select('*', { count: 'exact', head: true })
+          .in('blip_id', blipIds)
+          .eq('is_read', false)
+      );
+    } else {
+      queries.push(Promise.resolve({ count: 0 }));
+    }
+
+    // Query 6: Unread messages (only if user has conversations)
     if (conversationIds.length > 0) {
       queries.push(
         supabase
@@ -128,6 +142,7 @@ export async function getUnreadCounts(userId: string): Promise<{
       { count: followersCount },
       { count: friendCount },
       { count: commentsCount },
+      { count: videoRepliesCount },
       { data: unreadMessages }
     ] = await Promise.all(queries);
 
@@ -135,13 +150,14 @@ export async function getUnreadCounts(userId: string): Promise<{
     const uniqueConversations = new Set(unreadMessages?.map(m => m.conversation_id) || []);
     const conversationsWithUnreadMessages = uniqueConversations.size;
 
-    const totalNotifications = (likesCount || 0) + (followersCount || 0) + (friendCount || 0) + (commentsCount || 0);
+    const totalNotifications = (likesCount || 0) + (followersCount || 0) + (friendCount || 0) + (commentsCount || 0) + (videoRepliesCount || 0);
 
     logger.log(`✅ Loaded unread counts in parallel:`, {
       likes: likesCount,
       followers: followersCount,
       friends: friendCount,
       comments: commentsCount,
+      videoReplies: videoRepliesCount,
       messages: conversationsWithUnreadMessages
     });
 

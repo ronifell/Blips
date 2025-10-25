@@ -169,6 +169,56 @@ export async function sendBlipCommentNotification(
 }
 
 /**
+ * Send notification when someone sends a video reply to a blip
+ */
+export async function sendVideoReplyNotification(
+  blipOwnerUserId: string,
+  replierUsername: string,
+  blipId: string,
+  videoReplyId: string
+): Promise<void> {
+  await sendPushNotification(
+    blipOwnerUserId,
+    '📹 New Video Reply!',
+    `${replierUsername} sent you a video reply`,
+    {
+      type: 'video_reply',
+      blipId,
+      videoReplyId,
+    }
+  );
+}
+
+/**
+ * Send notification when someone likes a video reply
+ */
+export async function sendVideoReplyLikeNotification(
+  replyOwnerId: string,
+  likerUsername: string,
+  blipId: string,
+  replyId: string,
+  isBlipOwner: boolean
+): Promise<void> {
+  // Make the notification extra special if the blip owner liked their reply
+  const title = isBlipOwner ? '🎉 Blip Owner Liked Your Reply!' : '❤️ Reply Liked!';
+  const body = isBlipOwner
+    ? `@${likerUsername} (blip owner) liked your video reply!`
+    : `${likerUsername} liked your video reply`;
+
+  await sendPushNotification(
+    replyOwnerId,
+    title,
+    body,
+    {
+      type: 'video_reply_like',
+      blipId,
+      replyId,
+      isBlipOwner,
+    }
+  );
+}
+
+/**
  * Send notification when someone replies to a comment
  */
 export async function sendCommentReplyNotification(

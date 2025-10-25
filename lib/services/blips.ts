@@ -1,5 +1,5 @@
 import { supabase } from '../supabase';
-import { Blip, BlipWithDistance, CreateBlipInput, UpdateBlipInput } from '../types/database';
+import { Blip, BlipWithDistance, CreateBlipInput, UpdateBlipInput, SavedBlip } from '../types/database';
 import { sendBlipLikeNotification, notifyNearbyFriendsOfNewBlip } from './notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
@@ -37,6 +37,8 @@ export async function createBlip(input: CreateBlipInput): Promise<Blip | null> {
               scheduled_at: input.scheduled_at || null,
               delete_at: input.delete_at || null,
               is_scheduled: input.is_scheduled || false,
+              category_id: input.category_id || null,
+              allow_video_replies: input.allow_video_replies !== undefined ? input.allow_video_replies : true,
             },
           ])
           .select()
@@ -760,13 +762,35 @@ export async function toggleSaveBlip(blipId: string): Promise<boolean> {
 
       return false; // Not saved
     } else {
-      // Save
+      // Get the blip data to copy into saved_blips
+      const { data: blip, error: blipError } = await supabase
+        .from('blips')
+        .select('latitude, longitude, video_url, thumbnail_url, title, description, duration, category_id, created_at, user_id')
+        .eq('id', blipId)
+        .single();
+
+      if (blipError || !blip) {
+        logger.error('Error fetching blip data:', blipError);
+        throw blipError || new Error('Blip not found');
+      }
+
+      // Save with copied blip data
       const { error: insertError } = await supabase
         .from('saved_blips')
         .insert([
           {
             blip_id: blipId,
             user_id: user.id,
+            latitude: blip.latitude,
+            longitude: blip.longitude,
+            video_url: blip.video_url,
+            thumbnail_url: blip.thumbnail_url,
+            title: blip.title,
+            description: blip.description,
+            duration: blip.duration,
+            category_id: blip.category_id,
+            blip_created_at: blip.created_at,
+            original_user_id: blip.user_id,
           },
         ]);
 
@@ -903,8 +927,9 @@ export async function getRecentlyViewedBlips(): Promise<BlipWithDistance[]> {
 
 /**
  * Get user's saved blips
+ * Returns saved blip data directly (independent of original blip lifecycle)
  */
-export async function getSavedBlips(): Promise<Blip[]> {
+export async function getSavedBlips(): Promise<SavedBlip[]> {
   try {
     const { data: { user } } = await supabase.auth.getUser();
 
@@ -912,37 +937,27 @@ export async function getSavedBlips(): Promise<Blip[]> {
       return [];
     }
 
-    // Get saved blip IDs
-    const { data: savedBlipIds, error: savedError } = await supabase
+    // Get saved blips with all data (no longer need to join to blips table)
+    const { data: savedBlips, error: savedError } = await supabase
       .from('saved_blips')
-      .select('blip_id')
+      .select('*')
       .eq('user_id', user.id)
       .order('saved_at', { ascending: false });
 
     if (savedError) {
-      logger.error('Error fetching saved blip IDs:', savedError);
+      logger.error('Error fetching saved blips:', savedError);
       return [];
     }
 
-    if (!savedBlipIds || savedBlipIds.length === 0) {
-      return [];
-    }
-
-    // Get full blip data
-    const blipIds = savedBlipIds.map(s => s.blip_id);
-    const { data, error } = await supabase
-      .from('blips')
-      .select('*')
-      .in('id', blipIds);
-
-    if (error) {
-      logger.error('Error fetching saved blips:', error);
+    if (!savedBlips || savedBlips.length === 0) {
       return [];
     }
 
     // Filter out blips from blocked users (both ways)
     const blockedUserIds = await getAllBlockedUserIds();
-    const filteredBlips = (data || []).filter(blip => !blockedUserIds.has(blip.user_id));
+    const filteredBlips = savedBlips.filter(blip =>
+      blip.original_user_id && !blockedUserIds.has(blip.original_user_id)
+    );
 
     return filteredBlips;
   } catch (error) {

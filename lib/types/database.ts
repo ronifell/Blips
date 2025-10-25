@@ -64,6 +64,8 @@ export interface CreateBlipInput {
   scheduled_at?: string | null;
   delete_at?: string | null;
   is_scheduled?: boolean;
+  category_id?: string;
+  allow_video_replies?: boolean;
 }
 
 export interface UpdateBlipInput {
@@ -72,4 +74,21 @@ export interface UpdateBlipInput {
   is_public?: boolean;
   friends_only?: boolean;
   scheduled_at?: string;
+}
+
+export interface SavedBlip {
+  id: string;
+  user_id: string;
+  blip_id: string | null;
+  saved_at: string;
+  latitude: number;
+  longitude: number;
+  video_url: string;
+  thumbnail_url: string | null;
+  title: string | null;
+  description: string | null;
+  duration: number | null;
+  category_id: string | null;
+  blip_created_at: string;
+  original_user_id: string | null;
 }

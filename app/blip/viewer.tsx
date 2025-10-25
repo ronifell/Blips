@@ -21,6 +21,7 @@ import { getBlipCommentCount } from '../../lib/services/comments';
 import { formatBlipTime } from '@/lib/utils/time';
 import { getUserCategories } from '../../services/categoryService';
 import { Category } from '../../types/category';
+import { getTotalReplyCount, canUserReplyToBlip } from '../../lib/services/video-replies';
 
 export default function BlipViewer() {
   const router = useRouter();
@@ -65,6 +66,9 @@ export default function BlipViewer() {
   const [currentCategoryId, setCurrentCategoryId] = useState<string | null>(null);
   const [isSaved, setIsSaved] = useState(false);
   const [blipOwnerId, setBlipOwnerId] = useState<string | null>(null);
+  const [videoReplyCount, setVideoReplyCount] = useState(0);
+  const [canReply, setCanReply] = useState(false);
+  const [remainingReplies, setRemainingReplies] = useState(0);
 
   // Check if this is an admin drop (watch-only mode)
   const isAdminDrop = userId === 'admin' || username === 'Blips Admin' || username === 'Blips';
@@ -187,6 +191,7 @@ export default function BlipViewer() {
               await loadCommentCount();
               await loadViewCount();
               await loadSaveStatus();
+              await loadVideoReplyData();
             }
             setHasViewedBlip(true);
           }
@@ -324,6 +329,7 @@ export default function BlipViewer() {
             await loadCommentCount();
             await loadViewCount();
             await loadSaveStatus();
+            await loadVideoReplyData();
           }
           setHasViewedBlip(true);
         }
@@ -511,6 +517,25 @@ export default function BlipViewer() {
     }
   };
 
+  const loadVideoReplyData = async () => {
+    if (!user || isAdminDrop) return;
+
+    try {
+      // Load video reply count
+      const count = await getTotalReplyCount(blipId);
+      setVideoReplyCount(count);
+
+      // Check if user can reply (only for non-owners)
+      if (user.id !== userId) {
+        const replyStatus = await canUserReplyToBlip(blipId, user.id);
+        setCanReply(replyStatus.canReply);
+        setRemainingReplies(replyStatus.remainingReplies);
+      }
+    } catch (error) {
+      logger.error('Error loading video reply data:', error);
+    }
+  };
+
   const handleUpdateCategory = async (categoryId: string | null) => {
     // Light haptic feedback for category update
     try {
@@ -586,6 +611,56 @@ export default function BlipViewer() {
         [{ text: 'OK' }]
       );
     }
+  };
+
+  const handleVideoReply = async () => {
+    // Light haptic feedback for button press
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    // Check if user is within 100ft
+    if (distanceInFeet > 100) {
+      Alert.alert(
+        'Too Far Away',
+        `You must be within 100ft of this blip to send a video reply. You are currently ${distanceInFeet}ft away.`,
+        [{ text: 'OK' }]
+      );
+      return;
+    }
+
+    // Check if user can reply (hasn't reached limit)
+    if (!canReply) {
+      Alert.alert(
+        'Reply Limit Reached',
+        `You can only send 2 video replies per blip within 24 hours. Try again later.`,
+        [{ text: 'OK' }]
+      );
+      return;
+    }
+
+    // Validate required blip information
+    if (!blipId || !videoUrl || isNaN(blipLatitude) || isNaN(blipLongitude)) {
+      Alert.alert(
+        'Missing Information',
+        'Unable to send video reply. This blip is missing location information.',
+        [{ text: 'OK' }]
+      );
+      return;
+    }
+
+    // Navigate to camera screen for video reply
+    router.push({
+      pathname: '/video-reply/camera',
+      params: {
+        blipId,
+        blipVideoUrl: videoUrl,
+        blipLatitude,
+        blipLongitude,
+      },
+    });
   };
 
   const handleDownload = async () => {
@@ -1066,6 +1141,16 @@ export default function BlipViewer() {
               </View>
               <Text style={styles.actionCount}>{commentCount}</Text>
             </TouchableOpacity>
+
+            {/* Video Reply button - only for non-owners within 100ft */}
+            {user?.id !== userId && distanceInFeet <= 100 && canReply && (
+              <TouchableOpacity style={styles.actionButton} onPress={handleVideoReply}>
+                <View style={styles.actionIconContainer}>
+                  <Text style={styles.actionIcon}>🎥</Text>
+                </View>
+                <Text style={styles.actionCount}>{videoReplyCount > 0 ? videoReplyCount : 'Reply'}</Text>
+              </TouchableOpacity>
+            )}
 
             {/* View count - tappable for owner to see viewer list */}
             {user?.id === userId ? (

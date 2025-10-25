@@ -61,6 +61,8 @@ export default function ChangeEmailScreen() {
       }
 
       // Update email (Supabase will send a confirmation email to the new address)
+      // Note: public.users table will be automatically updated via database trigger
+      // when the user verifies the new email
       const { error } = await supabase.auth.updateUser({
         email: newEmail,
       });

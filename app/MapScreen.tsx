@@ -795,29 +795,69 @@ export default function MapScreen() {
           return;
         }
 
-        // Get current location with higher accuracy
+        // PERFORMANCE FIX: Get last known position immediately (fast, < 100ms)
+        // This shows the map instantly while we wait for accurate GPS
+        let lastKnownLocation = await Location.getLastKnownPositionAsync();
+
+        // DEV OVERRIDE: Always use test location in dev mode
+        const useTestLocation = __DEV__;
+        if (useTestLocation) {
+          logger.log('📍 DEV MODE: Using test coordinates immediately');
+          lastKnownLocation = {
+            coords: {
+              latitude: 37.7749,
+              longitude: -122.4194,
+              altitude: null,
+              accuracy: null,
+              altitudeAccuracy: null,
+              heading: null,
+              speed: null,
+            },
+            timestamp: Date.now(),
+          };
+        }
+
+        // If we have a last known position, set it immediately to show map
+        if (lastKnownLocation) {
+          const quickLocation = {
+            latitude: lastKnownLocation.coords.latitude,
+            longitude: lastKnownLocation.coords.longitude,
+            latitudeDelta: 0.01,
+            longitudeDelta: 0.01,
+          };
+
+          logger.log('📍 Using last known position to show map immediately:', quickLocation.latitude, quickLocation.longitude);
+          setLocation(quickLocation);
+          setUserLocation({ latitude: quickLocation.latitude, longitude: quickLocation.longitude });
+
+          // Start loading data in parallel (non-blocking)
+          Promise.all([
+            fetchNearbyBlips(quickLocation.latitude, quickLocation.longitude),
+            fetchAdminDrops(lastKnownLocation),
+            user ? updateUserLocation(user.id, quickLocation.latitude, quickLocation.longitude) : Promise.resolve(),
+          ]).catch(error => {
+            logger.error('❌ Error loading initial data:', error);
+          });
+        }
+
+        // PERFORMANCE FIX: Get accurate location in background using Balanced accuracy
+        // This is faster than High accuracy and good enough for most use cases
         let currentLocation = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.High,
+          accuracy: Location.Accuracy.Balanced, // Changed from High to Balanced for faster response
         });
 
         logger.log('📍 Current location from GPS:', currentLocation.coords.latitude, currentLocation.coords.longitude);
 
-        // DEV OVERRIDE: Always use test location in dev mode
-        // This ensures consistent testing location in the simulator
-        const useTestLocation = __DEV__;
         if (useTestLocation) {
           logger.log('📍 DEV MODE: Overriding GPS location with test coordinates');
-          logger.log('📍 Original:', currentLocation.coords.latitude, currentLocation.coords.longitude);
           currentLocation = {
             ...currentLocation,
             coords: {
               ...currentLocation.coords,
-              // San Francisco coordinates (where your test blips are located)
               latitude: 37.7749,
               longitude: -122.4194,
             },
           };
-          logger.log('📍 Override to:', currentLocation.coords.latitude, currentLocation.coords.longitude);
         }
 
         const newLocation = {
@@ -827,55 +867,57 @@ export default function MapScreen() {
           longitudeDelta: 0.01,
         };
 
-        setLocation(newLocation);
-        setUserLocation({ latitude: currentLocation.coords.latitude, longitude: currentLocation.coords.longitude });
+        // Update location with accurate GPS position (if different from last known)
+        const hasLocationChanged = !lastKnownLocation ||
+          Math.abs(lastKnownLocation.coords.latitude - currentLocation.coords.latitude) > 0.001 ||
+          Math.abs(lastKnownLocation.coords.longitude - currentLocation.coords.longitude) > 0.001;
 
-        // Track user's location for nearby friend notifications
-        if (user) {
-          await updateUserLocation(user.id, currentLocation.coords.latitude, currentLocation.coords.longitude);
+        if (hasLocationChanged) {
+          logger.log('📍 Updating to accurate GPS position');
+          setLocation(newLocation);
+          setUserLocation({ latitude: currentLocation.coords.latitude, longitude: currentLocation.coords.longitude });
+
+          // Refetch blips with accurate location (non-blocking)
+          Promise.all([
+            fetchNearbyBlips(currentLocation.coords.latitude, currentLocation.coords.longitude),
+            fetchAdminDrops(currentLocation),
+            user ? updateUserLocation(user.id, currentLocation.coords.latitude, currentLocation.coords.longitude) : Promise.resolve(),
+          ]).catch(error => {
+            logger.error('❌ Error updating with accurate location:', error);
+          });
         }
 
-        // Fetch nearby blips
-        await fetchNearbyBlips(
-          currentLocation.coords.latitude,
-          currentLocation.coords.longitude
-        );
-
-        // Fetch admin drops
-        await fetchAdminDrops(currentLocation);
-
-        // Note: Distance recalculation will happen in fetchNearbyBlips callback
-        // or when user clicks on a blip (using userLocation state)
-
-        // Load user avatar and username
+        // Load user avatar and username in parallel (non-blocking)
         if (user) {
-          logger.log('🔐 Loading avatar and username for user:', user.id);
-          const { data, error } = await supabase
+          supabase
             .from('users')
             .select('avatar_url, username')
             .eq('id', user.id)
-            .single();
+            .single()
+            .then(({ data, error }) => {
+              if (error) {
+                logger.error('❌ Error loading avatar and username:', error);
+                return;
+              }
 
-          if (error) {
-            logger.error('❌ Error loading avatar and username:', error);
-          }
+              logger.log('📸 Avatar URL from DB:', data?.avatar_url || 'null');
+              logger.log('👤 Username from DB:', data?.username || 'null');
 
-          logger.log('📸 Avatar URL from DB:', data?.avatar_url || 'null');
-          logger.log('👤 Username from DB:', data?.username || 'null');
+              if (data?.avatar_url) {
+                setUserAvatar(data.avatar_url);
+              } else {
+                logger.log('⚠️ No avatar_url found for user');
+              }
 
-          if (data?.avatar_url) {
-            setUserAvatar(data.avatar_url);
-          } else {
-            logger.log('⚠️ No avatar_url found for user');
-          }
-
-          if (data?.username) {
-            setUsername(data.username);
-          } else {
-            logger.log('⚠️ No username found for user');
-          }
-        } else {
-          logger.log('❌ No authenticated user');
+              if (data?.username) {
+                setUsername(data.username);
+              } else {
+                logger.log('⚠️ No username found for user');
+              }
+            })
+            .catch(err => {
+              logger.error('❌ Exception loading user data:', err);
+            });
         }
 
         // Start watching location for continuous updates with optimized settings
@@ -2022,6 +2064,16 @@ export default function MapScreen() {
               {getMapStyleName(mapStyle)}
             </Text>
           </LinearGradient>
+        </View>
+      )}
+
+      {/* Subtle Loading Indicator for Blips - Shows on map while loading */}
+      {isLoadingBlips && (
+        <View style={styles.blipsLoadingIndicator}>
+          <View style={styles.blipsLoadingContent}>
+            <ActivityIndicator size="small" color="#FF6B9D" />
+            <Text style={styles.blipsLoadingText}>Loading blips...</Text>
+          </View>
         </View>
       )}
 
@@ -3307,6 +3359,34 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: 0.5,
+  },
+  // Blips Loading Indicator (subtle, on-map indicator)
+  blipsLoadingIndicator: {
+    position: 'absolute',
+    bottom: 120,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 100,
+  },
+  blipsLoadingContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 25,
+    gap: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  blipsLoadingText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#333',
   },
   // Blip Mode Toggle (New vs Recently Viewed)
   blipModeToggle: {

@@ -17,6 +17,9 @@ import { useAuth } from '../../lib/contexts/AuthContext';
 import { useDarkMode } from '../../lib/contexts/DarkModeContext';
 import { logger } from '@/lib/utils/logger';
 import { EmptyState } from '@/components/EmptyState';
+import { VideoReplyGroupCard } from '@/components/VideoReplyGroupCard';
+import { getVideoReplyGroupsForUser } from '@/lib/services/video-replies';
+import { VideoReplyGroup } from '@/types/video-reply';
 
 interface Notification {
   id: string;
@@ -39,6 +42,8 @@ interface Notification {
   action_type?: 'liked' | 'replied' | 'liked_and_replied'; // For owner_engaged notifications
 }
 
+type TabType = 'notifications' | 'videoReplies';
+
 export default function NotificationsScreen() {
   const router = useRouter();
   const { user } = useAuth();
@@ -48,6 +53,10 @@ export default function NotificationsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<TabType>('notifications');
+  const [videoReplyGroups, setVideoReplyGroups] = useState<VideoReplyGroup[]>([]);
+  const [isLoadingVideoReplies, setIsLoadingVideoReplies] = useState(true);
+  const [videoRepliesError, setVideoRepliesError] = useState<string | null>(null);
 
   // Use only useFocusEffect to avoid duplicate fetches on mount
   useFocusEffect(
@@ -55,6 +64,7 @@ export default function NotificationsScreen() {
       loadNotifications();
       loadFriendRequestCount();
       markNotificationsAsViewed();
+      loadVideoReplyGroups();
     }, [])
   );
 
@@ -62,6 +72,7 @@ export default function NotificationsScreen() {
     setRefreshing(true);
     await loadNotifications();
     await loadFriendRequestCount();
+    await loadVideoReplyGroups();
     setRefreshing(false);
   };
 
@@ -327,6 +338,23 @@ export default function NotificationsScreen() {
     }
   };
 
+  const loadVideoReplyGroups = async () => {
+    if (!user) return;
+
+    try {
+      setIsLoadingVideoReplies(true);
+      setVideoRepliesError(null);
+
+      const groups = await getVideoReplyGroupsForUser();
+      setVideoReplyGroups(groups);
+    } catch (error) {
+      logger.error('Error loading video reply groups:', error);
+      setVideoRepliesError('Failed to load video replies. Please try again.');
+    } finally {
+      setIsLoadingVideoReplies(false);
+    }
+  };
+
   const getUserBlipIds = async () => {
     if (!user) return [];
 
@@ -386,6 +414,118 @@ export default function NotificationsScreen() {
       default:
         return '';
     }
+  };
+
+  const renderTabBar = () => (
+    <View style={[
+      styles.tabBar,
+      {
+        backgroundColor: isDarkMode ? '#2A2A2A' : '#fff',
+        borderBottomColor: isDarkMode ? '#3A3A3A' : '#E0E0E0',
+      }
+    ]}>
+      <TouchableOpacity
+        style={styles.tab}
+        onPress={() => setActiveTab('notifications')}
+        activeOpacity={0.7}
+      >
+        <View style={styles.tabContent}>
+          <Ionicons
+            name="notifications"
+            size={20}
+            color={activeTab === 'notifications' ? '#FF6B9D' : (isDarkMode ? '#A0A0A0' : '#999')}
+          />
+          <Text
+            style={[
+              styles.tabLabel,
+              {
+                color: activeTab === 'notifications' ? '#FF6B9D' : (isDarkMode ? '#A0A0A0' : '#999'),
+              },
+            ]}
+          >
+            Notifications
+          </Text>
+        </View>
+        {activeTab === 'notifications' && <View style={styles.activeTabIndicator} />}
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.tab}
+        onPress={() => setActiveTab('videoReplies')}
+        activeOpacity={0.7}
+      >
+        <View style={styles.tabContent}>
+          <Ionicons
+            name="videocam"
+            size={20}
+            color={activeTab === 'videoReplies' ? '#FF6B9D' : (isDarkMode ? '#A0A0A0' : '#999')}
+          />
+          <Text
+            style={[
+              styles.tabLabel,
+              {
+                color: activeTab === 'videoReplies' ? '#FF6B9D' : (isDarkMode ? '#A0A0A0' : '#999'),
+              },
+            ]}
+          >
+            Video Replies
+          </Text>
+          {(() => {
+            const totalUnread = videoReplyGroups.reduce((sum, group) => sum + group.unread_replies, 0);
+            return totalUnread > 0 ? (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{totalUnread > 99 ? '99+' : totalUnread}</Text>
+              </View>
+            ) : null;
+          })()}
+        </View>
+        {activeTab === 'videoReplies' && <View style={styles.activeTabIndicator} />}
+      </TouchableOpacity>
+    </View>
+  );
+
+  const renderVideoRepliesContent = () => {
+    if (isLoadingVideoReplies && !refreshing) {
+      return (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#FF6B9D" />
+          <Text style={[styles.loadingText, { color: isDarkMode ? '#E0E0E0' : '#666' }]}>
+            Loading video replies...
+          </Text>
+        </View>
+      );
+    }
+
+    if (videoRepliesError) {
+      return (
+        <EmptyState
+          icon="⚠️"
+          title="Failed to Load Video Replies"
+          description={videoRepliesError}
+          actionLabel="Retry"
+          onActionPress={loadVideoReplyGroups}
+          style={styles.emptyStateContainer}
+        />
+      );
+    }
+
+    return (
+      <FlatList
+        data={videoReplyGroups}
+        renderItem={({ item }) => <VideoReplyGroupCard group={item} />}
+        keyExtractor={(item) => item.blip_id}
+        scrollEnabled={false}
+        contentContainerStyle={styles.videoRepliesListContainer}
+        ListEmptyComponent={
+          <EmptyState
+            icon="🎥"
+            title="No video replies yet"
+            description="When someone sends you a video reply to your blips, you'll see them here"
+            style={styles.emptyStateContainer}
+          />
+        }
+      />
+    );
   };
 
   const renderNotification = ({ item }: { item: Notification }) => (
@@ -489,6 +629,9 @@ export default function NotificationsScreen() {
         <View style={styles.placeholder} />
       </View>
 
+      {/* Tab Bar */}
+      {renderTabBar()}
+
       <ScrollView
         style={styles.content}
         showsVerticalScrollIndicator={false}
@@ -501,69 +644,75 @@ export default function NotificationsScreen() {
           />
         }
       >
-        {/* Friend Requests Section */}
-        <TouchableOpacity
-          style={[
-            styles.friendRequestsCard,
-            { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }
-          ]}
-          onPress={() => router.push('/friend-requests')}
-        >
-          <View style={styles.friendRequestsLeft}>
-            <View style={styles.friendRequestIconContainer}>
-              <Text style={styles.friendRequestIcon}>👥</Text>
-              {friendRequestCount > 0 && (
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{friendRequestCount}</Text>
+        {activeTab === 'notifications' ? (
+          <>
+            {/* Friend Requests Section */}
+            <TouchableOpacity
+              style={[
+                styles.friendRequestsCard,
+                { backgroundColor: isDarkMode ? '#2A2A2A' : '#fff' }
+              ]}
+              onPress={() => router.push('/friend-requests')}
+            >
+              <View style={styles.friendRequestsLeft}>
+                <View style={styles.friendRequestIconContainer}>
+                  <Text style={styles.friendRequestIcon}>👥</Text>
+                  {friendRequestCount > 0 && (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>{friendRequestCount}</Text>
+                    </View>
+                  )}
                 </View>
-              )}
-            </View>
-            <View>
-              <Text style={[styles.friendRequestsTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
-                Friend Requests
-              </Text>
-              <Text style={[styles.friendRequestsSubtitle, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>
-                Accept or ignore following requests
-              </Text>
-            </View>
-          </View>
-          <Text style={[styles.chevron, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>›</Text>
-        </TouchableOpacity>
+                <View>
+                  <Text style={[styles.friendRequestsTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>
+                    Friend Requests
+                  </Text>
+                  <Text style={[styles.friendRequestsSubtitle, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>
+                    Accept or ignore following requests
+                  </Text>
+                </View>
+              </View>
+              <Text style={[styles.chevron, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>›</Text>
+            </TouchableOpacity>
 
-        {/* Notifications List */}
-        <Text style={[styles.sectionTitle, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>NOTIFICATIONS</Text>
+            {/* Notifications List */}
+            <Text style={[styles.sectionTitle, { color: isDarkMode ? '#A0A0A0' : '#999' }]}>NOTIFICATIONS</Text>
 
-        {isLoading && !refreshing ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color="#FF6B9D" />
-            <Text style={[styles.loadingText, { color: isDarkMode ? '#E0E0E0' : '#666' }]}>
-              Loading notifications...
-            </Text>
-          </View>
-        ) : loadError ? (
-          <EmptyState
-            icon="⚠️"
-            title="Failed to Load Notifications"
-            description={loadError}
-            actionLabel="Retry"
-            onActionPress={loadNotifications}
-            style={styles.emptyStateContainer}
-          />
-        ) : (
-          <FlatList
-            data={notifications}
-            renderItem={renderNotification}
-            keyExtractor={(item) => item.id}
-            scrollEnabled={false}
-            ListEmptyComponent={
+            {isLoading && !refreshing ? (
+              <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color="#FF6B9D" />
+                <Text style={[styles.loadingText, { color: isDarkMode ? '#E0E0E0' : '#666' }]}>
+                  Loading notifications...
+                </Text>
+              </View>
+            ) : loadError ? (
               <EmptyState
-                icon="🔔"
-                title="No notifications yet"
-                description="When someone likes your blip or follows you, you'll see it here"
+                icon="⚠️"
+                title="Failed to Load Notifications"
+                description={loadError}
+                actionLabel="Retry"
+                onActionPress={loadNotifications}
                 style={styles.emptyStateContainer}
               />
-            }
-          />
+            ) : (
+              <FlatList
+                data={notifications}
+                renderItem={renderNotification}
+                keyExtractor={(item) => item.id}
+                scrollEnabled={false}
+                ListEmptyComponent={
+                  <EmptyState
+                    icon="🔔"
+                    title="No notifications yet"
+                    description="When someone likes your blip or follows you, you'll see it here"
+                    style={styles.emptyStateContainer}
+                  />
+                }
+              />
+            )}
+          </>
+        ) : (
+          renderVideoRepliesContent()
         )}
       </ScrollView>
     </View>
@@ -601,8 +750,45 @@ const styles = StyleSheet.create({
   placeholder: {
     width: 40,
   },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E0E0E0',
+  },
+  tab: {
+    flex: 1,
+    position: 'relative',
+  },
+  tabContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    gap: 8,
+    position: 'relative',
+  },
+  tabLabel: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  activeTabIndicator: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 2,
+    backgroundColor: '#FF6B9D',
+  },
   content: {
     flex: 1,
+  },
+  videoRepliesContainer: {
+    flex: 1,
+    paddingTop: 40,
+  },
+  videoRepliesListContainer: {
+    paddingTop: 16,
   },
   friendRequestsCard: {
     flexDirection: 'row',
