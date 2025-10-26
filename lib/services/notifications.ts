@@ -134,12 +134,36 @@ export async function sendPushNotification(
 export async function sendBlipLikeNotification(
   blipOwnerUserId: string,
   likerUsername: string,
-  blipId: string
+  blipId: string,
+  likerId?: string
 ): Promise<void> {
+  let message = `${likerUsername} liked your blip`;
+
+  // Check if this is a personalized blip and if the liker is a recipient
+  if (likerId) {
+    try {
+      // Check if blip is personalized and if liker is a recipient
+      const { data: recipientData } = await supabase
+        .from('blip_recipients')
+        .select('recipient_id')
+        .eq('blip_id', blipId)
+        .eq('recipient_id', likerId)
+        .single();
+
+      if (recipientData) {
+        // This is a personalized blip and the liker is the recipient
+        message = `@${likerUsername} liked the blip you left for them`;
+      }
+    } catch (error) {
+      // If query fails or no match, use default message
+      logger.log('Not a personalized blip interaction');
+    }
+  }
+
   await sendPushNotification(
     blipOwnerUserId,
     '❤️ New Like!',
-    `${likerUsername} liked your blip`,
+    message,
     {
       type: 'like',
       blipId,
@@ -154,12 +178,36 @@ export async function sendBlipCommentNotification(
   blipOwnerUserId: string,
   commenterUsername: string,
   blipId: string,
-  commentId: string
+  commentId: string,
+  commenterId?: string
 ): Promise<void> {
+  let message = `${commenterUsername} commented on your blip`;
+
+  // Check if this is a personalized blip and if the commenter is a recipient
+  if (commenterId) {
+    try {
+      // Check if blip is personalized and if commenter is a recipient
+      const { data: recipientData } = await supabase
+        .from('blip_recipients')
+        .select('recipient_id')
+        .eq('blip_id', blipId)
+        .eq('recipient_id', commenterId)
+        .single();
+
+      if (recipientData) {
+        // This is a personalized blip and the commenter is the recipient
+        message = `@${commenterUsername} left a comment on the blip you left for them`;
+      }
+    } catch (error) {
+      // If query fails or no match, use default message
+      logger.log('Not a personalized blip interaction');
+    }
+  }
+
   await sendPushNotification(
     blipOwnerUserId,
     '💬 New Comment!',
-    `${commenterUsername} commented on your blip`,
+    message,
     {
       type: 'comment',
       blipId,
@@ -175,12 +223,36 @@ export async function sendVideoReplyNotification(
   blipOwnerUserId: string,
   replierUsername: string,
   blipId: string,
-  videoReplyId: string
+  videoReplyId: string,
+  replierId?: string
 ): Promise<void> {
+  let message = `${replierUsername} sent you a video reply`;
+
+  // Check if this is a personalized blip and if the replier is a recipient
+  if (replierId) {
+    try {
+      // Check if blip is personalized and if replier is a recipient
+      const { data: recipientData } = await supabase
+        .from('blip_recipients')
+        .select('recipient_id')
+        .eq('blip_id', blipId)
+        .eq('recipient_id', replierId)
+        .single();
+
+      if (recipientData) {
+        // This is a personalized blip and the replier is the recipient
+        message = `@${replierUsername} sent you a video reply to the blip you left for them`;
+      }
+    } catch (error) {
+      // If query fails or no match, use default message
+      logger.log('Not a personalized blip interaction');
+    }
+  }
+
   await sendPushNotification(
     blipOwnerUserId,
     '📹 New Video Reply!',
-    `${replierUsername} sent you a video reply`,
+    message,
     {
       type: 'video_reply',
       blipId,
@@ -477,5 +549,54 @@ export async function notifyNearbyUsersOfAdminDrop(
   } catch (error) {
     logger.error('Error notifying nearby users of admin drop:', error);
     // Don't throw - notification failure shouldn't break drop creation
+  }
+}
+
+/**
+ * Send notification when someone creates a personalized blip for specific recipients
+ */
+export async function sendPersonalizedBlipNotifications(
+  blipId: string,
+  creatorId: string,
+  creatorUsername: string,
+  recipientIds: string[]
+): Promise<void> {
+  try {
+    logger.log(`Sending personalized blip notifications to ${recipientIds.length} recipients`);
+
+    // Send push notifications and create in-app notifications for each recipient
+    for (const recipientId of recipientIds) {
+      // Send push notification
+      await sendPushNotification(
+        recipientId,
+        '💌 Personal Blip for You!',
+        `@${creatorUsername} just dropped a personal blip for you`,
+        {
+          type: 'personalized_blip',
+          blipId,
+          creatorId,
+          creatorUsername,
+        }
+      );
+
+      // Create in-app notification record
+      const { error: notifError } = await supabase
+        .from('personalized_blip_notifications')
+        .insert({
+          user_id: recipientId,
+          blip_id: blipId,
+          creator_id: creatorId,
+        });
+
+      if (notifError) {
+        logger.error('Error creating personalized blip notification:', notifError);
+        // Continue with other notifications even if one fails
+      }
+    }
+
+    logger.log('✅ Personalized blip notifications sent successfully');
+  } catch (error) {
+    logger.error('Error sending personalized blip notifications:', error);
+    // Don't throw - notification failure shouldn't break blip creation
   }
 }

@@ -15,6 +15,7 @@ import { logger } from '../../lib/utils/logger';
 import { getUserCategories } from '../../services/categoryService';
 import { Category } from '../../types/category';
 import RecipientSelector from '../../components/RecipientSelector';
+import { sendPersonalizedBlipNotifications } from '../../lib/services/notifications';
 
 export default function RecordScreen() {
   const router = useRouter();
@@ -36,6 +37,7 @@ export default function RecordScreen() {
   const [allowVideoReplies, setAllowVideoReplies] = useState(true);
   const [showRecipientSelector, setShowRecipientSelector] = useState(false);
   const [selectedRecipients, setSelectedRecipients] = useState<string[]>([]);
+  const [recipientUsernames, setRecipientUsernames] = useState<string[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string>('');
   // New camera features
   const [flashMode, setFlashMode] = useState<'off' | 'on' | 'auto' | 'torch'>('off');
@@ -99,6 +101,33 @@ export default function RecordScreen() {
       }
     })();
   }, []);
+
+  // Fetch recipient usernames when post modal opens with selected recipients
+  useEffect(() => {
+    const fetchRecipientUsernames = async () => {
+      if (showPostOptionsModal && selectedRecipients.length > 0) {
+        try {
+          const { data, error } = await supabase
+            .from('users')
+            .select('username')
+            .in('id', selectedRecipients);
+
+          if (error) {
+            logger.error('Error fetching recipient usernames:', error);
+            return;
+          }
+
+          if (data) {
+            setRecipientUsernames(data.map(user => user.username));
+          }
+        } catch (error) {
+          logger.error('Error fetching recipient usernames:', error);
+        }
+      }
+    };
+
+    fetchRecipientUsernames();
+  }, [showPostOptionsModal, selectedRecipients]);
 
   const startRecording = async () => {
     if (!cameraRef.current || isRecordingRef.current) return;
@@ -529,6 +558,32 @@ export default function RecordScreen() {
           // Don't fail the whole operation if recipients save fails
         } else {
           logger.log('Recipients saved successfully');
+
+          // Send notifications to recipients
+          try {
+            // Get current user's data to include username in notification
+            const { data: { user } } = await supabase.auth.getUser();
+            if (user) {
+              const { data: userData } = await supabase
+                .from('users')
+                .select('username')
+                .eq('id', user.id)
+                .single();
+
+              if (userData?.username) {
+                logger.log('Sending personalized blip notifications...');
+                await sendPersonalizedBlipNotifications(
+                  blipData.id,
+                  user.id,
+                  userData.username,
+                  selectedRecipients
+                );
+              }
+            }
+          } catch (notifError) {
+            logger.error('Error sending personalized blip notifications:', notifError);
+            // Don't fail the whole operation if notifications fail
+          }
         }
       }
 
@@ -701,6 +756,29 @@ export default function RecordScreen() {
                 <Text style={styles.modalSubtitle}>Choose how you want to share your blip</Text>
               </View>
 
+              {/* Personalized Blip Recipients Display */}
+              {recipientUsernames.length > 0 && (
+                <View style={styles.personalizedBlipSection}>
+                  <View style={styles.personalizedBlipBanner}>
+                    <Ionicons name="heart" size={20} color="#FF6B9D" />
+                    <Text style={styles.personalizedBlipText}>
+                      Posting a personalized blip for{' '}
+                      <Text style={styles.recipientNames}>
+                        {recipientUsernames.map((username, index) => {
+                          if (index === recipientUsernames.length - 1) {
+                            return `@${username}`;
+                          } else if (index === recipientUsernames.length - 2) {
+                            return `@${username} and `;
+                          } else {
+                            return `@${username}, `;
+                          }
+                        })}
+                      </Text>
+                    </Text>
+                  </View>
+                </View>
+              )}
+
               {/* Category Selector */}
               {categories.length > 0 && (
                 <View style={styles.categorySection}>
@@ -836,6 +914,7 @@ export default function RecordScreen() {
           onClose={() => setShowRecipientSelector(false)}
           onContinue={handleRecipientsSelected}
           currentUserId={currentUserId}
+          privacy={selectedPrivacy || 'public'}
         />
       </View>
     );
@@ -1114,11 +1193,11 @@ const styles = StyleSheet.create({
   },
   friendsCard: {
     borderColor: '#34C759',
-    backgroundColor: 'rgba(52, 199, 89, 0.15)',
+    backgroundColor: 'rgba(52, 199, 89, 0.3)',
   },
   publicCard: {
     borderColor: '#007AFF',
-    backgroundColor: 'rgba(0, 122, 255, 0.15)',
+    backgroundColor: 'rgba(0, 122, 255, 0.3)',
   },
   privacyCardIconContainer: {
     width: 56,
@@ -1505,5 +1584,29 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#999',
     fontWeight: '500',
+  },
+  personalizedBlipSection: {
+    marginBottom: 20,
+  },
+  personalizedBlipBanner: {
+    backgroundColor: 'rgba(255, 107, 157, 0.15)',
+    borderRadius: 16,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 107, 157, 0.3)',
+  },
+  personalizedBlipText: {
+    fontSize: 15,
+    color: '#fff',
+    fontWeight: '500',
+    flex: 1,
+    lineHeight: 22,
+  },
+  recipientNames: {
+    fontWeight: '700',
+    color: '#FF6B9D',
   },
 });

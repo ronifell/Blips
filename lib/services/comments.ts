@@ -155,7 +155,8 @@ export async function createComment(input: CreateCommentInput): Promise<BlipComm
             blip.user_id,
             commenterUsername,
             input.blip_id,
-            data.id
+            data.id,
+            user.id // Pass commenter's ID to check for personalized blip
           );
           logger.log('Sent blip comment notification');
         } catch (error) {

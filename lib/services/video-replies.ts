@@ -73,7 +73,8 @@ export async function createVideoReply(input: CreateVideoReplyInput): Promise<Vi
           blipData.user_id,
           replierData.username,
           input.blip_id,
-          data.id
+          data.id,
+          user.id // Pass replier's ID to check for personalized blip
         );
         logger.log('[createVideoReply] Push notification sent to blip owner');
       }

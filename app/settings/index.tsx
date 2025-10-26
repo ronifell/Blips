@@ -364,11 +364,11 @@ export default function SettingsScreen() {
               <View style={styles.settingLeft}>
                 <Ionicons name="heart" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
                 <View style={styles.settingTextContainer}>
-                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Personalized Blips Privacy</Text>
+                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Who can personalize Blips for me</Text>
                   <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
                     {settings?.allow_personalized_blips_from === 'friends_only'
-                      ? 'Only friends can send you personalized blips'
-                      : 'Anyone can send you personalized blips'}
+                      ? 'My friends'
+                      : 'Everybody'}
                   </Text>
                 </View>
               </View>

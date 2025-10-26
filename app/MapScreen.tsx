@@ -1683,20 +1683,6 @@ export default function MapScreen() {
       let currentLocation = await Location.getCurrentPositionAsync({});
       logger.log('📍 Got location:', currentLocation.coords.latitude, currentLocation.coords.longitude);
 
-      // DEV OVERRIDE: Always use test location in dev mode
-      if (__DEV__) {
-        logger.log('📍 DEV MODE: Using test location for Drop Blip');
-        currentLocation = {
-          ...currentLocation,
-          coords: {
-            ...currentLocation.coords,
-            // San Francisco coordinates
-            latitude: 37.7749,
-            longitude: -122.4194,
-          },
-        };
-      }
-
       // Update location state
       const newLocation = {
         latitude: currentLocation.coords.latitude,
@@ -1728,20 +1714,6 @@ export default function MapScreen() {
 
     // Get current location
     let currentLocation = await Location.getCurrentPositionAsync({});
-
-    // DEV OVERRIDE: Always use test location in dev mode
-    if (__DEV__) {
-      logger.log('📍 DEV MODE: Using test location for Home button');
-      currentLocation = {
-        ...currentLocation,
-        coords: {
-          ...currentLocation.coords,
-          // San Francisco coordinates
-          latitude: 37.7749,
-          longitude: -122.4194,
-        },
-      };
-    }
 
     const newLocation = {
       latitude: currentLocation.coords.latitude,
@@ -2084,16 +2056,6 @@ export default function MapScreen() {
               {getMapStyleName(mapStyle)}
             </Text>
           </LinearGradient>
-        </View>
-      )}
-
-      {/* Subtle Loading Indicator for Blips - Shows on map while loading */}
-      {isLoadingBlips && (
-        <View style={styles.blipsLoadingIndicator}>
-          <View style={styles.blipsLoadingContent}>
-            <ActivityIndicator size="small" color="#FF6B9D" />
-            <Text style={styles.blipsLoadingText}>Loading blips...</Text>
-          </View>
         </View>
       )}
 
@@ -3396,34 +3358,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: 0.5,
-  },
-  // Blips Loading Indicator (subtle, on-map indicator)
-  blipsLoadingIndicator: {
-    position: 'absolute',
-    bottom: 120,
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    zIndex: 100,
-  },
-  blipsLoadingContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    borderRadius: 25,
-    gap: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 5,
-  },
-  blipsLoadingText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#333',
   },
   // Blip Mode Toggle (New vs Recently Viewed)
   blipModeToggle: {

@@ -27,6 +27,7 @@ interface RecipientSelectorProps {
   onClose: () => void;
   onContinue: (recipientIds: string[]) => void;
   currentUserId: string;
+  privacy: 'public' | 'friends_only';
 }
 
 export default function RecipientSelector({
@@ -34,12 +35,14 @@ export default function RecipientSelector({
   onClose,
   onContinue,
   currentUserId,
+  privacy,
 }: RecipientSelectorProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [users, setUsers] = useState<User[]>([]);
   const [selectedRecipients, setSelectedRecipients] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [friends, setFriends] = useState<Set<string>>(new Set());
+  const [activeTab, setActiveTab] = useState<'friends' | 'all'>('friends');
 
   useEffect(() => {
     if (visible) {
@@ -54,7 +57,7 @@ export default function RecipientSelector({
     } else {
       loadUsers();
     }
-  }, [searchQuery]);
+  }, [searchQuery, activeTab]);
 
   const loadFriends = async () => {
     try {
@@ -77,17 +80,28 @@ export default function RecipientSelector({
     try {
       setLoading(true);
 
-      // Get list of users (excluding current user)
-      const { data, error } = await supabase
-        .from('users')
-        .select('id, username, display_name, avatar_url, allow_personalized_blips_from')
-        .neq('id', currentUserId)
-        .limit(20)
-        .order('username');
+      if (activeTab === 'friends') {
+        // Load only friends
+        const { data, error } = await supabase.rpc('get_friends', {
+          user_id: currentUserId,
+        });
 
-      if (error) throw error;
+        if (error) throw error;
 
-      setUsers(data || []);
+        setUsers(data || []);
+      } else {
+        // Get list of all users (excluding current user)
+        const { data, error } = await supabase
+          .from('users')
+          .select('id, username, display_name, avatar_url, allow_personalized_blips_from')
+          .neq('id', currentUserId)
+          .limit(20)
+          .order('username');
+
+        if (error) throw error;
+
+        setUsers(data || []);
+      }
     } catch (error) {
       console.error('Error loading users:', error);
     } finally {
@@ -99,17 +113,38 @@ export default function RecipientSelector({
     try {
       setLoading(true);
 
-      const { data, error } = await supabase
-        .from('users')
-        .select('id, username, display_name, avatar_url, allow_personalized_blips_from')
-        .neq('id', currentUserId)
-        .or(`username.ilike.%${searchQuery}%,display_name.ilike.%${searchQuery}%`)
-        .limit(20)
-        .order('username');
+      if (activeTab === 'friends') {
+        // Search only within friends
+        const { data, error } = await supabase.rpc('get_friends', {
+          user_id: currentUserId,
+        });
 
-      if (error) throw error;
+        if (error) throw error;
 
-      setUsers(data || []);
+        // Filter friends by search query
+        const filtered = (data || []).filter((user: User) => {
+          const query = searchQuery.toLowerCase();
+          return (
+            user.username?.toLowerCase().includes(query) ||
+            user.display_name?.toLowerCase().includes(query)
+          );
+        });
+
+        setUsers(filtered);
+      } else {
+        // Search all users
+        const { data, error } = await supabase
+          .from('users')
+          .select('id, username, display_name, avatar_url, allow_personalized_blips_from')
+          .neq('id', currentUserId)
+          .or(`username.ilike.%${searchQuery}%,display_name.ilike.%${searchQuery}%`)
+          .limit(20)
+          .order('username');
+
+        if (error) throw error;
+
+        setUsers(data || []);
+      }
     } catch (error) {
       console.error('Error searching users:', error);
     } finally {
@@ -156,6 +191,15 @@ export default function RecipientSelector({
 
     setSelectedRecipients(new Set());
     onContinue([]);
+  };
+
+  const handleTabChange = async (tab: 'friends' | 'all') => {
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {}
+
+    setActiveTab(tab);
+    setSearchQuery(''); // Clear search when switching tabs
   };
 
   const renderUserItem = ({ item }: { item: User }) => {
@@ -255,6 +299,25 @@ export default function RecipientSelector({
             )}
           </View>
 
+          <View style={styles.tabContainer}>
+            <TouchableOpacity
+              style={[styles.tab, activeTab === 'friends' && styles.tabActive]}
+              onPress={() => handleTabChange('friends')}
+            >
+              <Text style={[styles.tabText, activeTab === 'friends' && styles.tabTextActive]}>
+                Friends
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.tab, activeTab === 'all' && styles.tabActive]}
+              onPress={() => handleTabChange('all')}
+            >
+              <Text style={[styles.tabText, activeTab === 'all' && styles.tabTextActive]}>
+                All Users
+              </Text>
+            </TouchableOpacity>
+          </View>
+
           {selectedRecipients.size > 0 && (
             <View style={styles.selectedCountContainer}>
               <Text style={styles.selectedCount}>
@@ -290,7 +353,9 @@ export default function RecipientSelector({
               style={styles.skipButton}
               onPress={handleSkip}
             >
-              <Text style={styles.skipButtonText}>Skip (Post Publicly)</Text>
+              <Text style={styles.skipButtonText}>
+                {privacy === 'friends_only' ? 'Skip (Friends Only)' : 'Skip (Post Publicly)'}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -512,6 +577,32 @@ const styles = StyleSheet.create({
   continueButtonText: {
     fontSize: 16,
     fontWeight: '600',
+    color: '#fff',
+  },
+  tabContainer: {
+    flexDirection: 'row',
+    marginHorizontal: 20,
+    marginBottom: 12,
+    backgroundColor: '#2C2C2E',
+    borderRadius: 10,
+    padding: 4,
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+  },
+  tabActive: {
+    backgroundColor: '#FF6B9D',
+  },
+  tabText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#999',
+  },
+  tabTextActive: {
     color: '#fff',
   },
 });

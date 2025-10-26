@@ -157,7 +157,7 @@ export async function getNearbyBlips(
     // Removed only: title, description, duration (not needed for map/playback)
     // PERFORMANCE FIX: Removed user:users(is_private) JOIN to avoid RLS performance issues
     const now = new Date().toISOString();
-    const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,scheduled_at,video_url,thumbnail_url,category:categories(name)&or=(scheduled_at.is.null,scheduled_at.lte.${now})&order=created_at.desc&limit=200`;
+    const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,scheduled_at,video_url,thumbnail_url,is_personalized,category:categories(name)&or=(scheduled_at.is.null,scheduled_at.lte.${now})&order=created_at.desc&limit=200`;
 
     const response = await fetch(url, {
       method: 'GET',
@@ -254,10 +254,41 @@ export async function getNearbyBlips(
       }
     }
 
+    // Get blip IDs where current user is a recipient (for personalized blips)
+    let personalizedBlipIds: Set<string> = new Set();
+    if (user) {
+      try {
+        const recipientsUrl = `${supabaseUrl}/rest/v1/blip_recipients?select=blip_id&recipient_id=eq.${user.id}`;
+        const recipientsResponse = await fetch(recipientsUrl, {
+          method: 'GET',
+          headers: {
+            'apikey': anonKey,
+            'Authorization': `Bearer ${userToken || anonKey}`,
+            'Content-Type': 'application/json',
+          },
+        });
+
+        if (recipientsResponse.ok) {
+          const recipients: any[] = await recipientsResponse.json();
+          personalizedBlipIds = new Set(recipients.map(r => r.blip_id));
+          logger.log('✅ [getNearbyBlips] User is recipient of', personalizedBlipIds.size, 'personalized blips');
+        }
+      } catch (error) {
+        logger.error('Error fetching personalized blip recipients:', error);
+      }
+    }
+
     // Filter blips based on visibility and private profile logic
     allBlips = allBlips.filter(blip => {
       // Always show own blips
       if (user && blip.user_id === user.id) return true;
+
+      // PERSONALIZED BLIP FILTER: Hide personalized blips from non-recipients
+      // If a blip is personalized, only show it to the creator (already handled above) or recipients
+      if (blip.is_personalized === true) {
+        // If user is not authenticated or not in recipients list, hide the blip
+        return user && personalizedBlipIds.has(blip.id);
+      }
 
       // BLOCK FILTER: Hide blips from blocked users (both ways)
       // If the blip owner is in the blocked list, hide the blip
@@ -799,7 +830,8 @@ export async function toggleLike(blipId: string): Promise<boolean> {
           await sendBlipLikeNotification(
             blipData.user_id,
             likerData.username,
-            blipId
+            blipId,
+            user.id // Pass liker's ID to check for personalized blip
           );
         }
       } catch (notifError) {

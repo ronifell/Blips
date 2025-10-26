@@ -70,9 +70,40 @@ export default function BlipViewer() {
   const [canReply, setCanReply] = useState(false);
   const [remainingReplies, setRemainingReplies] = useState(0);
   const [allowVideoReplies, setAllowVideoReplies] = useState(true);
+  const [isPersonalizedBlip, setIsPersonalizedBlip] = useState(false);
+  const [personalizedRecipientUsername, setPersonalizedRecipientUsername] = useState<string | null>(null);
 
   // Check if this is an admin drop (watch-only mode)
   const isAdminDrop = userId === 'admin' || username === 'Blips Admin' || username === 'Blips';
+
+  // Check if this is a personalized blip for the current user
+  useEffect(() => {
+    const checkPersonalizedBlip = async () => {
+      if (!user || !blipId) return;
+
+      try {
+        // Check if current user is a recipient of this blip
+        const { data: recipientData } = await supabase
+          .from('blip_recipients')
+          .select('blip_id')
+          .eq('blip_id', blipId)
+          .eq('recipient_id', user.id)
+          .single();
+
+        if (recipientData) {
+          // This is a personalized blip for the current user
+          setIsPersonalizedBlip(true);
+          // The creator's username is already available in the `username` param
+          setPersonalizedRecipientUsername(username);
+        }
+      } catch (error) {
+        // Not a personalized blip or query failed
+        logger.log('Not a personalized blip for current user');
+      }
+    };
+
+    checkPersonalizedBlip();
+  }, [blipId, user, username]);
 
   // Open native maps app with directions to blip location
   const openDirections = async () => {
@@ -1090,6 +1121,16 @@ export default function BlipViewer() {
               </View>
             </BlurView>
           )}
+
+          {/* Personalized Blip Banner - shown at the top */}
+          {isPersonalizedBlip && personalizedRecipientUsername && (
+            <View style={styles.personalizedBlipBanner}>
+              <Ionicons name="heart" size={18} color="#FF6B9D" />
+              <Text style={styles.personalizedBlipText}>
+                Personal blip from @{personalizedRecipientUsername}
+              </Text>
+            </View>
+          )}
         </>
       )}
 
@@ -1674,6 +1715,29 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   friendsOnlyText: {
+    color: '#fff',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+  personalizedBlipBanner: {
+    position: 'absolute',
+    top: 110,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(255, 107, 157, 0.95)',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.3)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+  },
+  personalizedBlipText: {
     color: '#fff',
     fontSize: 14,
     fontWeight: 'bold',
