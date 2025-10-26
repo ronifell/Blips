@@ -39,6 +39,7 @@ export async function createBlip(input: CreateBlipInput): Promise<Blip | null> {
               is_scheduled: input.is_scheduled || false,
               category_id: input.category_id || null,
               allow_video_replies: input.allow_video_replies !== undefined ? input.allow_video_replies : true,
+              is_personalized: input.is_personalized || false,
             },
           ])
           .select()
@@ -156,7 +157,7 @@ export async function getNearbyBlips(
     // Removed only: title, description, duration (not needed for map/playback)
     // PERFORMANCE FIX: Removed user:users(is_private) JOIN to avoid RLS performance issues
     const now = new Date().toISOString();
-    const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,scheduled_at,video_url,thumbnail_url,category:categories(name)&or=(scheduled_at.is.null,scheduled_at.lte.${now})&order=created_at.desc&limit=30`;
+    const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,scheduled_at,video_url,thumbnail_url,category:categories(name)&or=(scheduled_at.is.null,scheduled_at.lte.${now})&order=created_at.desc&limit=200`;
 
     const response = await fetch(url, {
       method: 'GET',
@@ -390,6 +391,183 @@ export async function getNearbyBlips(
   } catch (error) {
     logger.error('❌ CRITICAL Error in getNearbyBlips:', error);
     // Return empty array but log the error so calling code knows something failed
+    return [];
+  }
+}
+
+/**
+ * Get ALL blips for a specific category (no time/view limits - blips live forever in categories!)
+ * This allows food bloggers' restaurant blips, etc. to be discoverable forever through categories
+ */
+export async function getBlipsByCategory(
+  categoryId: string,
+  latitude: number,
+  longitude: number,
+  radiusMeters: number = 50000
+): Promise<BlipWithDistance[]> {
+  try {
+    logger.log('🔍 [getBlipsByCategory] Fetching ALL blips for category:', categoryId);
+
+    // Get auth token and API key
+    const userToken = await getAccessToken();
+    const anonKey = Constants.expoConfig?.extra?.supabaseAnonKey || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
+    const supabaseUrl = Constants.expoConfig?.extra?.supabaseUrl || process.env.EXPO_PUBLIC_SUPABASE_URL || '';
+
+    // Get current user
+    const { data: { user } } = await supabase.auth.getUser();
+
+    // Fetch ALL blips for this category (NO LIMIT - blips live forever!)
+    // Only exclude blips scheduled for the future
+    const now = new Date().toISOString();
+    const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,scheduled_at,video_url,thumbnail_url,category:categories(name)&category_id=eq.${categoryId}&or=(scheduled_at.is.null,scheduled_at.lte.${now})&order=created_at.desc`;
+
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'apikey': anonKey,
+        'Authorization': `Bearer ${userToken || anonKey}`,
+        'Content-Type': 'application/json',
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+
+    let allBlips: any[] = await response.json();
+    logger.log('✅ [getBlipsByCategory] Query returned blips:', allBlips.length);
+
+    // Fetch user privacy settings
+    const uniqueUserIds = [...new Set(allBlips.map(b => b.user_id))];
+    const userPrivacyMap = new Map<string, boolean>();
+
+    if (uniqueUserIds.length > 0) {
+      try {
+        const userIdsFilter = uniqueUserIds.map(id => `id.eq.${id}`).join(',');
+        const usersUrl = `${supabaseUrl}/rest/v1/users?select=id,is_private&or=(${userIdsFilter})`;
+
+        const usersResponse = await fetch(usersUrl, {
+          method: 'GET',
+          headers: {
+            'apikey': anonKey,
+            'Authorization': `Bearer ${userToken || anonKey}`,
+            'Content-Type': 'application/json',
+          },
+        });
+
+        if (usersResponse.ok) {
+          const usersData = await usersResponse.json();
+          usersData.forEach((u: any) => {
+            userPrivacyMap.set(u.id, u.is_private === true);
+          });
+          logger.log('✅ [getBlipsByCategory] Fetched privacy settings for', userPrivacyMap.size, 'users');
+        }
+      } catch (error) {
+        logger.error('Error fetching user privacy settings:', error);
+      }
+    }
+
+    // Add user privacy data to blips
+    allBlips = allBlips.map(blip => ({
+      ...blip,
+      user: {
+        is_private: userPrivacyMap.get(blip.user_id) || false
+      }
+    }));
+
+    // Get user's friend IDs if authenticated
+    let friendIds: Set<string> = new Set();
+    if (user) {
+      try {
+        const friendsUrl = `${supabaseUrl}/rest/v1/friend_requests?select=sender_id,receiver_id&status=eq.accepted&or=(sender_id.eq.${user.id},receiver_id.eq.${user.id})`;
+        const friendsResponse = await fetch(friendsUrl, {
+          method: 'GET',
+          headers: {
+            'apikey': anonKey,
+            'Authorization': `Bearer ${userToken || anonKey}`,
+            'Content-Type': 'application/json',
+          },
+        });
+
+        if (friendsResponse.ok) {
+          const friendRequests: any[] = await friendsResponse.json();
+          friendIds = new Set(
+            friendRequests.map(req =>
+              req.sender_id === user.id ? req.receiver_id : req.sender_id
+            )
+          );
+          logger.log('✅ [getBlipsByCategory] User has', friendIds.size, 'friends');
+        }
+      } catch (error) {
+        logger.error('Error fetching friends:', error);
+      }
+    }
+
+    // Get blocked user IDs
+    let blockedUserIds: Set<string> = new Set();
+    if (user) {
+      try {
+        blockedUserIds = await getAllBlockedUserIds();
+        logger.log('✅ [getBlipsByCategory] Blocked users (both ways):', blockedUserIds.size);
+      } catch (error) {
+        logger.error('Error fetching blocked users:', error);
+      }
+    }
+
+    // Filter blips based on visibility and private profile logic
+    allBlips = allBlips.filter(blip => {
+      // Always show own blips
+      if (user && blip.user_id === user.id) return true;
+
+      // Hide blips from blocked users
+      if (blockedUserIds.has(blip.user_id)) {
+        return false;
+      }
+
+      // Check visibility field first
+      if (blip.visibility === 'friends_only') {
+        return user && friendIds.has(blip.user_id);
+      }
+
+      // Private Profile Logic
+      const ownerIsPrivate = blip.user?.is_private === true;
+      const categoryName = blip.category?.name?.toLowerCase();
+      const isGeneralCategory = categoryName === 'general';
+
+      if (ownerIsPrivate && !isGeneralCategory) {
+        // Private profile + non-General category = friends-only
+        return user && friendIds.has(blip.user_id);
+      }
+
+      // Show public blips
+      if (blip.visibility === 'public' || blip.is_public || (ownerIsPrivate && isGeneralCategory)) {
+        return true;
+      }
+
+      return false;
+    });
+
+    logger.log('✅ [getBlipsByCategory] After visibility & privacy filter:', allBlips.length, 'blips');
+
+    // Calculate distances and filter by radius
+    const blipsWithDistance = allBlips.map(blip => {
+      const distance_meters = calculateDistance(latitude, longitude, blip.latitude, blip.longitude);
+      return {
+        ...blip,
+        distance_meters,
+      };
+    });
+
+    const nearbyBlips = blipsWithDistance.filter(blip => blip.distance_meters <= radiusMeters);
+    logger.log('✅ [getBlipsByCategory] After distance filter:', nearbyBlips.length, 'blips');
+
+    // Return blips with has_viewed flag set to false (no 24-hour filter for categories!)
+    return nearbyBlips.map(blip => ({
+      ...blip,
+      has_viewed: false,
+    }));
+  } catch (error) {
+    logger.error('❌ CRITICAL Error in getBlipsByCategory:', error);
     return [];
   }
 }

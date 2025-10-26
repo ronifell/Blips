@@ -6,7 +6,7 @@ import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import Constants from 'expo-constants';
-import { getNearbyBlips, getSavedBlips, getRecentlyViewedBlips } from '../lib/services/blips';
+import { getNearbyBlips, getSavedBlips, getRecentlyViewedBlips, getBlipsByCategory } from '../lib/services/blips';
 import { BlipWithDistance } from '../lib/types/database';
 import { supabase } from '../lib/supabase';
 import { getAdminDropsNearLocation } from '../lib/services/admin-drops';
@@ -229,7 +229,7 @@ const ClusterMarker = React.memo(({ count, blips }: { count: number; blips: Blip
 });
 
 // BlipMarker component to show user avatar with React.memo
-const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFriendsOnly, borderColor }: { blipId: string; userId: string; hasViewed?: boolean; isScheduled?: boolean; isFriendsOnly?: boolean; borderColor?: string }) => {
+const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFriendsOnly, isPersonalized, borderColor }: { blipId: string; userId: string; hasViewed?: boolean; isScheduled?: boolean; isFriendsOnly?: boolean; isPersonalized?: boolean; borderColor?: string }) => {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [username, setUsername] = useState<string>('');
   const [isVerified, setIsVerified] = useState<boolean>(false);
@@ -310,6 +310,12 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFrien
             <Ionicons name="lock-closed" size={10} color="#9B59B6" />
           </View>
         )}
+        {/* Personalized blip heart badge */}
+        {isPersonalized && (
+          <View style={styles.heartBadge}>
+            <Ionicons name="heart" size={10} color="#FF6B9D" />
+          </View>
+        )}
         {/* Pin point with gradient color */}
         <View style={[
           styles.pinPoint,
@@ -325,6 +331,7 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFrien
     prevProps.hasViewed === nextProps.hasViewed &&
     prevProps.isScheduled === nextProps.isScheduled &&
     prevProps.isFriendsOnly === nextProps.isFriendsOnly &&
+    prevProps.isPersonalized === nextProps.isPersonalized &&
     prevProps.borderColor === nextProps.borderColor
   );
 });
@@ -1478,6 +1485,18 @@ export default function MapScreen() {
         return;
       }
 
+      // If category filter is active, fetch ALL blips for that category (no time/view limits - blips live forever!)
+      if (filterCategoryId) {
+        logger.log('📍 Loading ALL blips for category:', filterCategoryId, filterCategoryName);
+        const categoryBlips = await getBlipsByCategory(filterCategoryId, lat, lng, 50000);
+        clearTimeout(timeoutId);
+        logger.log('[fetchNearbyBlips] Category blips loaded:', categoryBlips.length);
+        setBlips(categoryBlips);
+        setBlipsError(null);
+        setIsLoadingBlips(false);
+        return;
+      }
+
       // Fetch ALL nearby blips without filtering
       // Filtering will be done synchronously in render
       const nearbyBlips = await getNearbyBlips(lat, lng, 50000); // Get all blips within 50km radius
@@ -1528,7 +1547,7 @@ export default function MapScreen() {
       clearTimeout(timeoutId); // Always clear timeout
       setIsLoadingBlips(false);
     }
-  }, [showRecentlyViewed]); // Refetch when Recently Viewed filter changes
+  }, [showRecentlyViewed, filterCategoryId, filterCategoryName]); // Refetch when Recently Viewed filter or category filter changes
 
   // Fetch admin drops
   const fetchAdminDrops = async (currentLocation: Location.LocationObject) => {
@@ -1952,7 +1971,7 @@ export default function MapScreen() {
               longitude: blip.longitude,
             }}
             onPress={() => handleBlipPress(blip)}
-            accessibilityLabel={`Blip marker${blip.has_viewed ? ', already viewed' : ''}${blip.is_scheduled ? ', scheduled' : ''}${blip.visibility === 'friends_only' ? ', friends only' : ''}`}
+            accessibilityLabel={`Blip marker${blip.has_viewed ? ', already viewed' : ''}${blip.is_scheduled ? ', scheduled' : ''}${blip.visibility === 'friends_only' ? ', friends only' : ''}${blip.is_personalized ? ', personalized' : ''}`}
             accessibilityHint="Tap to view this blip"
           >
             <BlipMarker
@@ -1961,6 +1980,7 @@ export default function MapScreen() {
               hasViewed={blip.has_viewed}
               isScheduled={blip.is_scheduled}
               isFriendsOnly={blip.visibility === 'friends_only'}
+              isPersonalized={blip.is_personalized}
               borderColor={getMarkerBorderColor(blip, categoryColors, user?.id, friendIds, followingIds, activeFilter)}
             />
           </Marker>
@@ -2895,6 +2915,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 2,
     borderColor: '#9B59B6',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.2,
+    shadowRadius: 2,
+  },
+  heartBadge: {
+    position: 'absolute',
+    top: -5,
+    left: -5,
+    backgroundColor: '#fff',
+    borderRadius: 10,
+    width: 20,
+    height: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#FF6B9D',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.2,

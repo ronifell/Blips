@@ -14,6 +14,7 @@ import { supabase } from '../../lib/supabase';
 import { logger } from '../../lib/utils/logger';
 import { getUserCategories } from '../../services/categoryService';
 import { Category } from '../../types/category';
+import RecipientSelector from '../../components/RecipientSelector';
 
 export default function RecordScreen() {
   const router = useRouter();
@@ -33,6 +34,9 @@ export default function RecordScreen() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [allowVideoReplies, setAllowVideoReplies] = useState(true);
+  const [showRecipientSelector, setShowRecipientSelector] = useState(false);
+  const [selectedRecipients, setSelectedRecipients] = useState<string[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string>('');
   // New camera features
   const [flashMode, setFlashMode] = useState<'off' | 'on' | 'auto' | 'torch'>('off');
   const [showGrid, setShowGrid] = useState(false);
@@ -61,6 +65,8 @@ export default function RecordScreen() {
       try {
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
+          setCurrentUserId(user.id);
+
           const { data } = await supabase
             .from('users')
             .select('is_verified')
@@ -411,6 +417,12 @@ export default function RecordScreen() {
     }
 
     setSelectedPrivacy(privacy);
+    setShowRecipientSelector(true);
+  };
+
+  const handleRecipientsSelected = (recipientIds: string[]) => {
+    setSelectedRecipients(recipientIds);
+    setShowRecipientSelector(false);
     setShowPostOptionsModal(true);
   };
 
@@ -486,8 +498,8 @@ export default function RecordScreen() {
       logger.log('File path:', filePath); // For future signed URL implementation
 
       logger.log('Creating blip in database...');
-      // Save blip to database with visibility, category, and video replies setting
-      await createBlip({
+      // Save blip to database with visibility, category, video replies setting, and personalized flag
+      const blipData = await createBlip({
         video_url: videoUrl,
         thumbnail_url: thumbnailUrl,
         latitude: capturedLocation.latitude,
@@ -497,7 +509,28 @@ export default function RecordScreen() {
         is_scheduled: false,
         category_id: selectedCategory || undefined,
         allow_video_replies: allowVideoReplies,
+        is_personalized: selectedRecipients.length > 0,
       });
+
+      // If there are selected recipients, save them to blip_recipients table
+      if (selectedRecipients.length > 0 && blipData) {
+        logger.log('Saving recipients to blip_recipients table...');
+        const recipientRecords = selectedRecipients.map(recipientId => ({
+          blip_id: blipData.id,
+          recipient_id: recipientId,
+        }));
+
+        const { error: recipientsError } = await supabase
+          .from('blip_recipients')
+          .insert(recipientRecords);
+
+        if (recipientsError) {
+          logger.error('Error saving recipients:', recipientsError);
+          // Don't fail the whole operation if recipients save fails
+        } else {
+          logger.log('Recipients saved successfully');
+        }
+      }
 
       // CLEANUP: Delete original recorded video file
       try {
@@ -618,19 +651,35 @@ export default function RecordScreen() {
         {/* Privacy Selection Buttons */}
         <View style={styles.previewControls}>
           <TouchableOpacity
-            style={[styles.button, styles.friendsButton]}
+            style={[styles.privacyCard, styles.friendsCard]}
             onPress={() => handlePrivacySelection('friends_only')}
             disabled={isUploading}
+            activeOpacity={0.8}
           >
-            <Text style={styles.buttonText}>Friends Only</Text>
+            <View style={styles.privacyCardIconContainer}>
+              <Ionicons name="people" size={28} color="#fff" />
+            </View>
+            <View style={styles.privacyCardContent}>
+              <Text style={styles.privacyCardTitle}>Friends Only</Text>
+              <Text style={styles.privacyCardSubtitle}>Share with friends</Text>
+            </View>
+            <Ionicons name="arrow-forward" size={20} color="#fff" style={styles.privacyCardArrow} />
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.button, styles.publicButton]}
+            style={[styles.privacyCard, styles.publicCard]}
             onPress={() => handlePrivacySelection('public')}
             disabled={isUploading}
+            activeOpacity={0.8}
           >
-            <Text style={styles.buttonText}>Post Public</Text>
+            <View style={styles.privacyCardIconContainer}>
+              <Ionicons name="globe" size={28} color="#fff" />
+            </View>
+            <View style={styles.privacyCardContent}>
+              <Text style={styles.privacyCardTitle}>Post Public</Text>
+              <Text style={styles.privacyCardSubtitle}>Share with everyone</Text>
+            </View>
+            <Ionicons name="arrow-forward" size={20} color="#fff" style={styles.privacyCardArrow} />
           </TouchableOpacity>
         </View>
 
@@ -643,12 +692,22 @@ export default function RecordScreen() {
         >
           <View style={styles.modalOverlay}>
             <View style={styles.modalContent}>
-              <Text style={styles.modalTitle}>When to Post?</Text>
+              {/* Header */}
+              <View style={styles.modalHeader}>
+                <View style={styles.modalHeaderIconContainer}>
+                  <Ionicons name="rocket" size={28} color="#FF6B9D" />
+                </View>
+                <Text style={styles.modalTitle}>Ready to Post?</Text>
+                <Text style={styles.modalSubtitle}>Choose how you want to share your blip</Text>
+              </View>
 
               {/* Category Selector */}
               {categories.length > 0 && (
                 <View style={styles.categorySection}>
-                  <Text style={styles.categorySectionTitle}>Select Category:</Text>
+                  <View style={styles.sectionHeader}>
+                    <Ionicons name="pricetag" size={18} color="#FF6B9D" />
+                    <Text style={styles.categorySectionTitle}>Category</Text>
+                  </View>
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
@@ -693,10 +752,13 @@ export default function RecordScreen() {
               {/* Allow Video Replies Toggle */}
               <View style={styles.videoRepliesSection}>
                 <View style={styles.videoRepliesRow}>
+                  <View style={styles.videoRepliesIconWrapper}>
+                    <Ionicons name="chatbubbles" size={24} color="#FF6B9D" />
+                  </View>
                   <View style={styles.videoRepliesTextContainer}>
                     <Text style={styles.videoRepliesTitle}>Allow Video Replies</Text>
                     <Text style={styles.videoRepliesSubtext}>
-                      Let others send you video replies to this blip
+                      Let others send you video replies
                     </Text>
                   </View>
                   <Switch
@@ -709,45 +771,72 @@ export default function RecordScreen() {
                       }
                       setAllowVideoReplies(value);
                     }}
-                    trackColor={{ false: '#767577', true: '#FF6B9D' }}
+                    trackColor={{ false: '#3C3C3E', true: '#FF6B9D' }}
                     thumbColor='#fff'
+                    ios_backgroundColor='#3C3C3E'
                   />
                 </View>
               </View>
 
-              {/* Schedule Button */}
-              <TouchableOpacity
-                style={styles.scheduleButton}
-                onPress={handleScheduleForLater}
-              >
-                <Text style={styles.scheduleButtonIcon}>🕐</Text>
-                <Text style={styles.scheduleButtonText}>Schedule for Later</Text>
-              </TouchableOpacity>
+              {/* Action Buttons */}
+              <View style={styles.actionButtonsContainer}>
+                {/* Post Now Button - Primary Action */}
+                <TouchableOpacity
+                  style={styles.postNowButtonModern}
+                  onPress={handlePostNow}
+                  disabled={isUploading}
+                  activeOpacity={0.8}
+                >
+                  <View style={styles.postNowButtonContent}>
+                    {isUploading ? (
+                      <ActivityIndicator color="#fff" size="small" />
+                    ) : (
+                      <>
+                        <Ionicons name="send" size={24} color="#fff" />
+                        <View style={styles.postNowButtonTextContainer}>
+                          <Text style={styles.postNowButtonTitle}>Post Now</Text>
+                          <Text style={styles.postNowButtonSubtitle}>Share immediately</Text>
+                        </View>
+                      </>
+                    )}
+                  </View>
+                </TouchableOpacity>
 
-              <Text style={styles.modalDivider}>OR</Text>
+                {/* Schedule Button - Secondary Action */}
+                <TouchableOpacity
+                  style={styles.scheduleButtonModern}
+                  onPress={handleScheduleForLater}
+                  activeOpacity={0.8}
+                >
+                  <View style={styles.scheduleButtonContent}>
+                    <Ionicons name="time" size={24} color="#FF6B9D" />
+                    <View style={styles.scheduleButtonTextContainer}>
+                      <Text style={styles.scheduleButtonTitle}>Schedule</Text>
+                      <Text style={styles.scheduleButtonSubtitle}>Post later</Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              </View>
 
-              {/* Post Now Button */}
-              <TouchableOpacity
-                style={styles.postNowButton}
-                onPress={handlePostNow}
-                disabled={isUploading}
-              >
-                {isUploading ? (
-                  <ActivityIndicator color="#fff" />
-                ) : (
-                  <Text style={styles.postNowButtonText}>Post Now</Text>
-                )}
-              </TouchableOpacity>
-
+              {/* Cancel Button */}
               <TouchableOpacity
                 style={styles.cancelButton}
                 onPress={() => setShowPostOptionsModal(false)}
+                activeOpacity={0.6}
               >
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
             </View>
           </View>
         </Modal>
+
+        {/* Recipient Selector Modal */}
+        <RecipientSelector
+          visible={showRecipientSelector}
+          onClose={() => setShowRecipientSelector(false)}
+          onContinue={handleRecipientsSelected}
+          currentUserId={currentUserId}
+        />
       </View>
     );
   }
@@ -1007,9 +1096,56 @@ const styles = StyleSheet.create({
     bottom: 40,
     left: 20,
     right: 20,
+    gap: 12,
+  },
+  privacyCard: {
+    backgroundColor: 'rgba(28, 28, 30, 0.95)',
+    borderRadius: 20,
+    padding: 16,
     flexDirection: 'row',
-    justifyContent: 'space-around',
-    gap: 16,
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: 'transparent',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  friendsCard: {
+    borderColor: '#34C759',
+    backgroundColor: 'rgba(52, 199, 89, 0.15)',
+  },
+  publicCard: {
+    borderColor: '#007AFF',
+    backgroundColor: 'rgba(0, 122, 255, 0.15)',
+  },
+  privacyCardIconContainer: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  privacyCardContent: {
+    flex: 1,
+  },
+  privacyCardTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#fff',
+    marginBottom: 4,
+  },
+  privacyCardSubtitle: {
+    fontSize: 13,
+    color: 'rgba(255, 255, 255, 0.7)',
+    fontWeight: '500',
+  },
+  privacyCardArrow: {
+    marginLeft: 8,
+    opacity: 0.6,
   },
   button: {
     flex: 1,
@@ -1072,28 +1208,47 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
     justifyContent: 'flex-end',
   },
   modalContent: {
     backgroundColor: '#1C1C1E',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     padding: 24,
     paddingBottom: 40,
   },
+  modalHeader: {
+    alignItems: 'center',
+    marginBottom: 24,
+  },
+  modalHeaderIconContainer: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: 'rgba(255, 107, 157, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
   modalTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
+    fontSize: 26,
+    fontWeight: '700',
     color: '#fff',
     textAlign: 'center',
     marginBottom: 8,
   },
   modalSubtitle: {
-    fontSize: 16,
+    fontSize: 15,
     color: '#999',
     textAlign: 'center',
-    marginBottom: 24,
+    fontWeight: '500',
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
   },
   privacyButtons: {
     flexDirection: 'row',
@@ -1160,10 +1315,9 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   categorySectionTitle: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '600',
     color: '#fff',
-    marginBottom: 12,
   },
   categoryScroll: {
     maxHeight: 80,
@@ -1260,20 +1414,26 @@ const styles = StyleSheet.create({
     fontSize: 50,
   },
   videoRepliesSection: {
-    marginTop: 12,
-    marginBottom: 20,
+    marginBottom: 24,
   },
   videoRepliesRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     backgroundColor: '#2C2C2E',
-    borderRadius: 12,
+    borderRadius: 16,
     padding: 16,
+    gap: 12,
+  },
+  videoRepliesIconWrapper: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(255, 107, 157, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   videoRepliesTextContainer: {
     flex: 1,
-    marginRight: 12,
   },
   videoRepliesTitle: {
     fontSize: 16,
@@ -1284,5 +1444,66 @@ const styles = StyleSheet.create({
   videoRepliesSubtext: {
     fontSize: 13,
     color: '#999',
+  },
+  actionButtonsContainer: {
+    gap: 12,
+    marginBottom: 16,
+  },
+  postNowButtonModern: {
+    backgroundColor: '#FF6B9D',
+    borderRadius: 18,
+    paddingVertical: 18,
+    paddingHorizontal: 20,
+    shadowColor: '#FF6B9D',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  postNowButtonContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  postNowButtonTextContainer: {
+    flex: 1,
+  },
+  postNowButtonTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#fff',
+    marginBottom: 2,
+  },
+  postNowButtonSubtitle: {
+    fontSize: 13,
+    color: 'rgba(255, 255, 255, 0.8)',
+    fontWeight: '500',
+  },
+  scheduleButtonModern: {
+    backgroundColor: '#2C2C2E',
+    borderRadius: 18,
+    paddingVertical: 18,
+    paddingHorizontal: 20,
+    borderWidth: 2,
+    borderColor: '#FF6B9D',
+  },
+  scheduleButtonContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  scheduleButtonTextContainer: {
+    flex: 1,
+  },
+  scheduleButtonTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#fff',
+    marginBottom: 2,
+  },
+  scheduleButtonSubtitle: {
+    fontSize: 13,
+    color: '#999',
+    fontWeight: '500',
   },
 });

@@ -20,6 +20,7 @@ interface UserSettings {
   is_private: boolean;
   email: string;
   username: string;
+  allow_personalized_blips_from: string;
 }
 
 export default function SettingsScreen() {
@@ -40,7 +41,7 @@ export default function SettingsScreen() {
     try {
       const { data, error } = await supabase
         .from('users')
-        .select('is_private, email, username')
+        .select('is_private, email, username, allow_personalized_blips_from')
         .eq('id', user.id)
         .single();
 
@@ -77,6 +78,33 @@ export default function SettingsScreen() {
     } catch (error) {
       logger.error('Error updating privacy:', error);
       Alert.alert('Error', 'Failed to update privacy settings');
+    }
+  };
+
+  const togglePersonalizedBlipsPrivacy = async (value: boolean) => {
+    if (!user) return;
+
+    try {
+      const newValue = value ? 'friends_only' : 'anyone';
+
+      const { error } = await supabase
+        .from('users')
+        .update({ allow_personalized_blips_from: newValue })
+        .eq('id', user.id);
+
+      if (error) throw error;
+
+      setSettings(prev => prev ? { ...prev, allow_personalized_blips_from: newValue } : null);
+
+      Alert.alert(
+        'Personalized Blips Updated',
+        value
+          ? 'Only your friends can send you personalized blips.'
+          : 'Anyone can send you personalized blips.'
+      );
+    } catch (error) {
+      logger.error('Error updating personalized blips privacy:', error);
+      Alert.alert('Error', 'Failed to update personalized blips settings');
     }
   };
 
@@ -325,6 +353,28 @@ export default function SettingsScreen() {
               <Switch
                 value={settings?.is_private || false}
                 onValueChange={togglePrivateProfile}
+                trackColor={{ false: '#767577', true: '#FF6B9D' }}
+                thumbColor="#fff"
+              />
+            </View>
+
+            <View style={[styles.separator, { backgroundColor: isDarkMode ? '#3A3A3A' : '#E0E0E0' }]} />
+
+            <View style={styles.settingItem}>
+              <View style={styles.settingLeft}>
+                <Ionicons name="heart" size={22} color={isDarkMode ? '#FFFFFF' : '#333'} />
+                <View style={styles.settingTextContainer}>
+                  <Text style={[styles.settingTitle, { color: isDarkMode ? '#FFFFFF' : '#333' }]}>Personalized Blips Privacy</Text>
+                  <Text style={[styles.settingSubtitle, { color: isDarkMode ? '#A0A0A0' : '#666' }]}>
+                    {settings?.allow_personalized_blips_from === 'friends_only'
+                      ? 'Only friends can send you personalized blips'
+                      : 'Anyone can send you personalized blips'}
+                  </Text>
+                </View>
+              </View>
+              <Switch
+                value={settings?.allow_personalized_blips_from === 'friends_only'}
+                onValueChange={togglePersonalizedBlipsPrivacy}
                 trackColor={{ false: '#767577', true: '#FF6B9D' }}
                 thumbColor="#fff"
               />
