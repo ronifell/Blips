@@ -64,7 +64,8 @@ export default function BlockedUsersScreen() {
         // Transform the data to match the BlockedUser interface
         const blockedUsersList = (data || [])
           .map(block => block.users)
-          .filter(u => u !== null) as BlockedUser[];
+          .filter(u => u !== null)
+          .flat() as BlockedUser[];
         setBlockedUsers(blockedUsersList);
       }
     } catch (error) {

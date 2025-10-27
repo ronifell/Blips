@@ -550,9 +550,11 @@ export default function RecordScreen() {
       const username = userData?.username || 'Someone';
 
       // Send announcement notification to followers (don't await - run in background)
-      sendAnnouncementNotification(user.id, username, blipData.id).catch((err) => {
-        logger.error('Failed to send announcement notification:', err);
-      });
+      if (blipData) {
+        sendAnnouncementNotification(user.id, username, blipData.id).catch((err) => {
+          logger.error('Failed to send announcement notification:', err);
+        });
+      }
 
       // CLEANUP: Delete original recorded video file
       try {
@@ -1200,7 +1202,7 @@ export default function RecordScreen() {
         mode="video"
         facing={facing}
         zoom={zoom}
-        flash={flashMode}
+        flash={flashMode === 'torch' ? 'off' : flashMode}
         enableTorch={flashMode === 'torch'}
       />
 

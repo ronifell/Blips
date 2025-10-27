@@ -746,7 +746,7 @@ export default function MapScreen() {
       logger.log('🗺️ Recently Viewed filter deactivated, fetching nearby blips...');
       fetchNearbyBlips(location.latitude, location.longitude);
     }
-  }, [showRecentlyViewed, location, fetchNearbyBlips]);
+  }, [showRecentlyViewed, location]);
 
   // Load saved blips IDs when showSavedBlips is true
   useEffect(() => {
@@ -901,12 +901,14 @@ export default function MapScreen() {
 
         // Load user avatar and username in parallel (non-blocking)
         if (user) {
-          supabase
-            .from('users')
-            .select('avatar_url, username')
-            .eq('id', user.id)
-            .single()
-            .then(({ data, error }) => {
+          (async () => {
+            try {
+              const { data, error } = await supabase
+                .from('users')
+                .select('avatar_url, username')
+                .eq('id', user.id)
+                .single();
+
               if (error) {
                 logger.error('❌ Error loading avatar and username:', error);
                 return;
@@ -926,10 +928,10 @@ export default function MapScreen() {
               } else {
                 logger.log('⚠️ No username found for user');
               }
-            })
-            .catch(err => {
+            } catch (err) {
               logger.error('❌ Exception loading user data:', err);
-            });
+            }
+          })();
         }
 
         // Start watching location for continuous updates with optimized settings
@@ -1821,10 +1823,7 @@ export default function MapScreen() {
                 const { status } = await Location.requestForegroundPermissionsAsync();
                 if (status === 'granted') {
                   const loc = await Location.getCurrentPositionAsync({});
-                  setLocation({
-                    latitude: loc.coords.latitude,
-                    longitude: loc.coords.longitude,
-                  });
+                  setLocation(loc.coords as any);
                 } else {
                   setErrorMsg('Location permission denied');
                 }
@@ -1962,7 +1961,7 @@ export default function MapScreen() {
               longitude: blip.longitude,
             }}
             onPress={() => handleBlipPress(blip)}
-            accessibilityLabel={`Blip marker${blip.has_viewed ? ', already viewed' : ''}${blip.is_scheduled ? ', scheduled' : ''}${blip.visibility === 'friends_only' ? ', friends only' : ''}${blip.is_personalized ? ', personalized' : ''}`}
+            accessibilityLabel={`Blip marker${blip.has_viewed ? ', already viewed' : ''}${blip.is_scheduled ? ', scheduled' : ''}${blip.visibility === 'friends_only' ? ', friends only' : ''}${(blip as any).is_personalized ? ', personalized' : ''}`}
             accessibilityHint="Tap to view this blip"
           >
             <BlipMarker
@@ -1971,8 +1970,8 @@ export default function MapScreen() {
               hasViewed={blip.has_viewed}
               isScheduled={blip.is_scheduled}
               isFriendsOnly={blip.visibility === 'friends_only'}
-              isPersonalized={blip.is_personalized}
-              isPersonalizedSent={blip.is_personalized && blip.user_id === user?.id}
+              isPersonalized={(blip as any).is_personalized}
+              isPersonalizedSent={(blip as any).is_personalized && blip.user_id === user?.id}
               borderColor={getMarkerBorderColor(blip, categoryColors, user?.id, friendIds, followingIds, activeFilter)}
             />
           </Marker>
@@ -2008,7 +2007,7 @@ export default function MapScreen() {
             }}
           >
             <View style={{
-              backgroundColor: drop.drop_type === 'reward' ? '#FFD700' : drop.drop_type === 'special' ? '#FF1493' : '#00D4FF',
+              backgroundColor: drop.drop_type === 'coin' ? '#FFD700' : drop.drop_type === 'event' ? '#FF1493' : '#00D4FF',
               padding: 12,
               borderRadius: 25,
               borderWidth: 3,
@@ -2160,7 +2159,6 @@ export default function MapScreen() {
               }}
               activeOpacity={0.7}
               disabled={!isToggleActive}
-              pointerEvents={isToggleActive ? 'auto' : 'none'}
             >
               {!showRecentlyViewed && (
                 <LinearGradient
@@ -2205,7 +2203,6 @@ export default function MapScreen() {
               }}
               activeOpacity={0.7}
               disabled={!isToggleActive}
-              pointerEvents={isToggleActive ? 'auto' : 'none'}
             >
               {showRecentlyViewed && (
                 <LinearGradient
@@ -2475,7 +2472,7 @@ export default function MapScreen() {
       )}
 
       {/* Real-time notification banner */}
-      {notification && (
+      {notification && notification.type !== 'message' && notification.type !== 'comment' && (
         <NotificationBanner
           message={notification.message}
           type={notification.type}
@@ -2902,23 +2899,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 2,
     borderColor: '#9B59B6',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.2,
-    shadowRadius: 2,
-  },
-  heartBadge: {
-    position: 'absolute',
-    top: -5,
-    left: -5,
-    backgroundColor: '#fff',
-    borderRadius: 10,
-    width: 20,
-    height: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 2,
-    borderColor: '#FF6B9D',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.2,

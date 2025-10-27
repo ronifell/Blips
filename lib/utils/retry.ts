@@ -69,7 +69,7 @@ export async function withRetry<T>(
       const delay = Math.min(initialDelay * Math.pow(2, attempt - 1), maxDelay);
 
       logger.log(`⚠️ [Retry] Attempt ${attempt}/${maxRetries} failed. Retrying in ${delay}ms...`);
-      logger.log(`   Error:`, error?.message || error);
+      logger.log(`   Error:`, (error as any)?.message || error);
 
       // Wait before retrying
       await new Promise(resolve => setTimeout(resolve, delay));

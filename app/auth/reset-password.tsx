@@ -140,7 +140,6 @@ export default function ResetPasswordScreen() {
       logger.log('🔐 [Reset Password] Token info:');
       logger.log('🔐 [Reset Password]   Access token length:', accessToken.length);
       logger.log('🔐 [Reset Password]   Refresh token:', refreshToken ? 'present' : 'missing');
-      logger.log('🔐 [Reset Password]   Type:', type);
 
       try {
         // Use setSession() which is the correct method for password recovery tokens

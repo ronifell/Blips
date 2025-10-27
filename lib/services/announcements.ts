@@ -65,8 +65,13 @@ function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: numbe
 }
 
 /**
- * Get nearby announcements (public blips) within 20 miles (~32,000 meters)
- * Mix of followed users and public users
+ * Get nearby announcements within 20 miles (~32,000 meters)
+ * Uses the announcements table (NOT blips table)
+ * Announcements are 24-hour stories created via "Post Announcement" button
+ *
+ * SECURITY: Only returns ANNOUNCEMENTS (not regular blips)
+ * - Queries 'announcements' table, NOT 'blips' table
+ * - Filtered by database function for visibility, distance, and blocks
  */
 export async function getNearbyAnnouncements(
   latitude: number,
@@ -75,114 +80,52 @@ export async function getNearbyAnnouncements(
   offset: number = 0
 ): Promise<Announcement[]> {
   try {
-    logger.log('🔍 [getNearbyAnnouncements] Fetching announcements:', { latitude, longitude, limit, offset });
-
-    const userToken = await getAccessToken();
-    const anonKey = Constants.expoConfig?.extra?.supabaseAnonKey || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
-    const supabaseUrl = Constants.expoConfig?.extra?.supabaseUrl || process.env.EXPO_PUBLIC_SUPABASE_URL || '';
+    logger.log('🔍 [getNearbyAnnouncements] Fetching announcements from announcements table:', { latitude, longitude, limit, offset });
 
     // Get current user
     const { data: { user } } = await supabase.auth.getUser();
 
-    // Fetch public blips with user data (within 20 miles = ~32000 meters)
-    const now = new Date().toISOString();
-    const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,video_url,thumbnail_url,latitude,longitude,created_at,views_count,visibility&visibility=eq.public&or=(scheduled_at.is.null,scheduled_at.lte.${now})&order=created_at.desc&limit=${limit}&offset=${offset}`;
+    // Use the database function that properly filters announcements
+    // This function handles:
+    // - Distance filtering (20 miles = 32186 meters)
+    // - Expiration filtering (only non-expired announcements)
+    // - Visibility filtering (public + followers_only if following)
+    // - Blocked users filtering
+    const { data: announcements, error } = await supabase
+      .rpc('get_announcements_near_location', {
+        user_lat: latitude,
+        user_lng: longitude,
+        radius_meters: 32186, // 20 miles
+        requesting_user_id: user?.id || null
+      });
 
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'apikey': anonKey,
-        'Authorization': `Bearer ${userToken || anonKey}`,
-        'Content-Type': 'application/json',
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    if (error) {
+      logger.error('❌ [getNearbyAnnouncements] RPC error:', error);
+      throw error;
     }
 
-    let blips: any[] = await response.json();
-    logger.log('✅ [getNearbyAnnouncements] Query returned blips:', blips.length);
-
-    // Get blocked user IDs
-    let blockedUserIds: Set<string> = new Set();
-    if (user) {
-      try {
-        blockedUserIds = await getAllBlockedUserIds();
-        logger.log('✅ [getNearbyAnnouncements] Blocked users:', blockedUserIds.size);
-      } catch (error) {
-        logger.error('Error fetching blocked users:', error);
-      }
-    }
-
-    // Filter out blocked users and own blips
-    blips = blips.filter(blip => !blockedUserIds.has(blip.user_id) && (!user || blip.user_id !== user.id));
-
-    // Calculate distances and filter by 20 miles
-    const radiusMeters = 32000; // ~20 miles
-    blips = blips.map(blip => ({
-      ...blip,
-      distance_meters: calculateDistance(latitude, longitude, blip.latitude, blip.longitude),
-    })).filter(blip => blip.distance_meters <= radiusMeters);
-
-    logger.log('✅ [getNearbyAnnouncements] After distance filter:', blips.length, 'blips');
-
-    if (blips.length === 0) {
+    if (!announcements || announcements.length === 0) {
+      logger.log('✅ [getNearbyAnnouncements] No announcements found');
       return [];
     }
 
-    // Fetch user data for all blips
-    const uniqueUserIds = [...new Set(blips.map(b => b.user_id))];
-    const userMap = new Map<string, any>();
+    logger.log(`✅ [getNearbyAnnouncements] Found ${announcements.length} announcements`);
 
-    if (uniqueUserIds.length > 0) {
-      try {
-        const userIdsFilter = uniqueUserIds.map(id => `id.eq.${id}`).join(',');
-        const usersUrl = `${supabaseUrl}/rest/v1/users?select=id,username,display_name,avatar_url,is_verified,is_private&or=(${userIdsFilter})`;
-
-        const usersResponse = await fetch(usersUrl, {
-          method: 'GET',
-          headers: {
-            'apikey': anonKey,
-            'Authorization': `Bearer ${userToken || anonKey}`,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (usersResponse.ok) {
-          const usersData = await usersResponse.json();
-          usersData.forEach((u: any) => {
-            userMap.set(u.id, u);
-          });
-          logger.log('✅ [getNearbyAnnouncements] Fetched user data for', userMap.size, 'users');
-        }
-      } catch (error) {
-        logger.error('Error fetching user data:', error);
-      }
-    }
-
-    // Get liked blips for current user
-    const likedBlipIds = new Set<string>();
+    // Get liked announcements for current user
+    const likedAnnouncementIds = new Set<string>();
     if (user) {
       try {
-        const blipIdsFilter = blips.map(b => `blip_id.eq.${b.id}`).join(',');
-        const likesUrl = `${supabaseUrl}/rest/v1/blip_likes?select=blip_id&user_id=eq.${user.id}&or=(${blipIdsFilter})`;
+        const { data: likes } = await supabase
+          .from('announcement_likes')
+          .select('announcement_id')
+          .eq('user_id', user.id)
+          .in('announcement_id', announcements.map((a: any) => a.id));
 
-        const likesResponse = await fetch(likesUrl, {
-          method: 'GET',
-          headers: {
-            'apikey': anonKey,
-            'Authorization': `Bearer ${userToken || anonKey}`,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (likesResponse.ok) {
-          const likesData = await likesResponse.json();
-          likesData.forEach((like: any) => likedBlipIds.add(like.blip_id));
+        if (likes) {
+          likes.forEach((like: any) => likedAnnouncementIds.add(like.announcement_id));
         }
       } catch (error) {
-        logger.error('Error fetching likes:', error);
+        logger.error('Error fetching announcement likes:', error);
       }
     }
 
@@ -190,20 +133,14 @@ export async function getNearbyAnnouncements(
     const followingIds = new Set<string>();
     if (user) {
       try {
-        const followsUrl = `${supabaseUrl}/rest/v1/follows?select=following_id&follower_id=eq.${user.id}`;
+        const { data: follows } = await supabase
+          .from('followers')
+          .select('following_id')
+          .eq('follower_id', user.id);
 
-        const followsResponse = await fetch(followsUrl, {
-          method: 'GET',
-          headers: {
-            'apikey': anonKey,
-            'Authorization': `Bearer ${userToken || anonKey}`,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (followsResponse.ok) {
-          const followsData = await followsResponse.json();
-          followsData.forEach((follow: any) => followingIds.add(follow.following_id));
+        if (follows) {
+          follows.forEach((follow: any) => followingIds.add(follow.following_id));
+          logger.log(`✅ [getNearbyAnnouncements] Following ${follows.length} users`);
         }
       } catch (error) {
         logger.error('Error fetching follows:', error);
@@ -211,30 +148,35 @@ export async function getNearbyAnnouncements(
     }
 
     // Transform to Announcement format
-    const announcements: Announcement[] = blips
-      .map(blip => {
-        const userData = userMap.get(blip.user_id);
-        if (!userData) return null;
-
+    // The database function already returns user data joined
+    const result: Announcement[] = announcements
+      .map((announcement: any) => {
         return {
-          id: blip.id,
-          user_id: blip.user_id,
-          video_url: blip.video_url,
-          thumbnail_url: blip.thumbnail_url,
-          latitude: blip.latitude,
-          longitude: blip.longitude,
-          created_at: blip.created_at,
-          views_count: blip.views_count,
-          distance_meters: blip.distance_meters,
-          user: userData,
-          is_liked: likedBlipIds.has(blip.id),
-          is_following: followingIds.has(blip.user_id),
+          id: announcement.id,
+          user_id: announcement.user_id,
+          video_url: announcement.video_url,
+          thumbnail_url: announcement.thumbnail_url,
+          latitude: 0, // Not needed for announcements display
+          longitude: 0, // Not needed for announcements display
+          created_at: announcement.created_at,
+          views_count: announcement.views_count,
+          distance_meters: announcement.distance_meters,
+          user: {
+            id: announcement.user_id,
+            username: announcement.username,
+            display_name: announcement.display_name,
+            avatar_url: announcement.avatar_url,
+            is_verified: announcement.is_verified,
+            is_private: false, // Announcements are always from non-private users
+          },
+          is_liked: likedAnnouncementIds.has(announcement.id),
+          is_following: followingIds.has(announcement.user_id),
         };
       })
-      .filter((a): a is Announcement => a !== null);
+      .slice(offset, offset + limit); // Apply pagination
 
-    logger.log('✅ [getNearbyAnnouncements] Returning', announcements.length, 'announcements');
-    return announcements;
+    logger.log(`✅ [getNearbyAnnouncements] Returning ${result.length} announcements`);
+    return result;
   } catch (error) {
     logger.error('❌ Error in getNearbyAnnouncements:', error);
     return [];
@@ -242,7 +184,8 @@ export async function getNearbyAnnouncements(
 }
 
 /**
- * Toggle like on an announcement (blip)
+ * Toggle like on an announcement
+ * Uses announcement_likes table (NOT blip_likes)
  */
 export async function toggleAnnouncementLike(announcementId: string): Promise<boolean> {
   try {
@@ -254,22 +197,22 @@ export async function toggleAnnouncementLike(announcementId: string): Promise<bo
 
     // Check if user already liked this announcement
     const { data: existingLike } = await supabase
-      .from('blip_likes')
+      .from('announcement_likes')
       .select('id')
-      .eq('blip_id', announcementId)
+      .eq('announcement_id', announcementId)
       .eq('user_id', user.id)
       .single();
 
     if (existingLike) {
       // Unlike
       const { error: deleteError } = await supabase
-        .from('blip_likes')
+        .from('announcement_likes')
         .delete()
-        .eq('blip_id', announcementId)
+        .eq('announcement_id', announcementId)
         .eq('user_id', user.id);
 
       if (deleteError) {
-        logger.error('Error deleting like:', deleteError);
+        logger.error('Error deleting announcement like:', deleteError);
         throw deleteError;
       }
 
@@ -277,16 +220,16 @@ export async function toggleAnnouncementLike(announcementId: string): Promise<bo
     } else {
       // Like
       const { error: insertError } = await supabase
-        .from('blip_likes')
+        .from('announcement_likes')
         .insert([
           {
-            blip_id: announcementId,
+            announcement_id: announcementId,
             user_id: user.id,
           },
         ]);
 
       if (insertError) {
-        logger.error('Error inserting like:', insertError);
+        logger.error('Error inserting announcement like:', insertError);
         throw insertError;
       }
 
@@ -299,7 +242,8 @@ export async function toggleAnnouncementLike(announcementId: string): Promise<bo
 }
 
 /**
- * Report an announcement (blip)
+ * Report an announcement
+ * Uses announcement_reports table (NOT blip_reports)
  */
 export async function reportAnnouncement(
   announcementId: string,
@@ -314,10 +258,10 @@ export async function reportAnnouncement(
     }
 
     const { error } = await supabase
-      .from('blip_reports')
+      .from('announcement_reports')
       .insert([
         {
-          blip_id: announcementId,
+          announcement_id: announcementId,
           reporter_id: user.id,
           reason,
           description: description || null,
@@ -414,6 +358,8 @@ export async function unfollowUser(userId: string): Promise<boolean> {
 /**
  * Get user's active announcements (for story ring display)
  * Returns announcements created within last 24 hours with view status
+ *
+ * SECURITY: Only returns PUBLIC announcements - NEVER private or personalized blips
  */
 export async function getUserActiveAnnouncements(userId: string): Promise<any[]> {
   try {
@@ -422,10 +368,17 @@ export async function getUserActiveAnnouncements(userId: string): Promise<any[]>
     // Get announcements from the 'blips' table that are less than 24 hours old
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
+    // CRITICAL SECURITY FIX: Only fetch PUBLIC blips for announcements
+    // - Filter by user_id (specific user's content only)
+    // - Filter by visibility = 'public' (NEVER show private blips)
+    // - Filter by is_personalized = false (NEVER show personalized blips)
+    // - Filter by time (within last 24 hours)
     const { data: announcements, error } = await supabase
       .from('blips')
-      .select('id, user_id, video_url, thumbnail_url, created_at, views_count, latitude, longitude, visibility')
+      .select('id, user_id, video_url, thumbnail_url, created_at, views_count, latitude, longitude, visibility, is_personalized')
       .eq('user_id', userId)
+      .eq('visibility', 'public')
+      .eq('is_personalized', false)
       .gte('created_at', twentyFourHoursAgo)
       .order('created_at', { ascending: false });
 
@@ -576,6 +529,8 @@ export async function deleteAnnouncement(announcementId: string): Promise<boolea
  * Get user's active announcement (within last 24 hours)
  * Returns the most recent active announcement for the user, or null if none exists
  *
+ * SECURITY: Only returns PUBLIC announcements - NEVER private or personalized blips
+ *
  * @param userId - The user ID to check for active announcements
  * @returns The active announcement or null
  */
@@ -586,12 +541,17 @@ export async function getUserActiveAnnouncement(userId: string): Promise<BaseAnn
     // Calculate 24 hours ago
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-    // Query for active announcements (public blips created within 24 hours)
+    // CRITICAL SECURITY FIX: Only fetch PUBLIC blips for announcements
+    // - Filter by user_id (specific user's content only)
+    // - Filter by visibility = 'public' (NEVER show private blips)
+    // - Filter by is_personalized = false (NEVER show personalized blips)
+    // - Filter by time (within last 24 hours)
     const { data: announcements, error } = await supabase
       .from('blips')
-      .select('id, user_id, video_url, thumbnail_url, latitude, longitude, visibility, views_count, created_at')
+      .select('id, user_id, video_url, thumbnail_url, latitude, longitude, visibility, views_count, created_at, is_personalized')
       .eq('user_id', userId)
       .eq('visibility', 'public')
+      .eq('is_personalized', false)
       .gte('created_at', twentyFourHoursAgo)
       .order('created_at', { ascending: false })
       .limit(1);

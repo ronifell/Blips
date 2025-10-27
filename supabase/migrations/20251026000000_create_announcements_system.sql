@@ -72,9 +72,10 @@ CREATE INDEX IF NOT EXISTS idx_announcements_created_at ON announcements(created
 CREATE INDEX IF NOT EXISTS idx_announcements_location ON announcements USING GIST(location);
 
 -- Composite index for common query pattern (active announcements)
+-- Note: Cannot use NOW() in index predicate as it's not IMMUTABLE
+-- Just index on expires_at and visibility without WHERE clause
 CREATE INDEX IF NOT EXISTS idx_announcements_active
-  ON announcements(expires_at, visibility)
-  WHERE expires_at > NOW();
+  ON announcements(expires_at, visibility);
 
 -- Announcement views indexes
 CREATE INDEX IF NOT EXISTS idx_announcement_views_announcement_id ON announcement_views(announcement_id);

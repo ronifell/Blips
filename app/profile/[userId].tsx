@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -16,7 +16,7 @@ import {
   KeyboardAvoidingView,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -39,6 +39,8 @@ import * as Haptics from 'expo-haptics';
 import { isUserBlocked, blockUser, unblockUser, isBlockedBy } from '../../lib/services/blocks';
 import { CATEGORY_COLORS, getCategoryGradient } from '../../lib/constants/categoryColors';
 import StoryRingAvatar from '../../components/StoryRingAvatar';
+import AnnouncementModal from '../../components/AnnouncementModal';
+import { getUserActiveAnnouncement } from '../../lib/services/announcements';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 48) / 2;
@@ -285,6 +287,121 @@ interface UserBlip {
   created_at: string;
 }
 
+// Visibility Choice Modal Component
+interface VisibilityChoiceModalProps {
+  visible: boolean;
+  onSelectVisibility: (visibility: 'public' | 'friends_only') => void;
+  onCancel: () => void;
+}
+
+function VisibilityChoiceModal({
+  visible,
+  onSelectVisibility,
+  onCancel
+}: VisibilityChoiceModalProps) {
+  const handleSelectPublic = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    onSelectVisibility('public');
+  };
+
+  const handleSelectFriends = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    onSelectVisibility('friends_only');
+  };
+
+  const handleCancel = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    onCancel();
+  };
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      onRequestClose={handleCancel}
+    >
+      <BlurView intensity={40} style={styles.visibilityModalOverlay}>
+        <View style={styles.visibilityModalContainer}>
+          {/* Header */}
+          <View style={styles.visibilityModalHeader}>
+            <Text style={styles.visibilityModalTitle}>Choose Visibility</Text>
+            <Text style={styles.visibilityModalSubtitle}>
+              Select who can see your announcement
+            </Text>
+          </View>
+
+          {/* Options */}
+          <View style={styles.visibilityOptionsContainer}>
+            {/* Public Announcement Option */}
+            <TouchableOpacity
+              style={styles.visibilityOption}
+              onPress={handleSelectPublic}
+              activeOpacity={0.8}
+            >
+              <LinearGradient
+                colors={['#5B7FFF', '#9D6BFF']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.visibilityOptionGradient}
+              >
+                <View style={styles.visibilityIconContainer}>
+                  <Text style={styles.visibilityIcon}>🌍</Text>
+                </View>
+                <View style={styles.visibilityTextContainer}>
+                  <Text style={styles.visibilityOptionTitle}>Public Announcement</Text>
+                  <Text style={styles.visibilityOptionDescription}>
+                    Visible to everyone for 24 hours
+                  </Text>
+                </View>
+                <View style={styles.visibilityArrow}>
+                  <Text style={styles.visibilityArrowIcon}>→</Text>
+                </View>
+              </LinearGradient>
+            </TouchableOpacity>
+
+            {/* Followers Only Option */}
+            <TouchableOpacity
+              style={styles.visibilityOption}
+              onPress={handleSelectFriends}
+              activeOpacity={0.8}
+            >
+              <LinearGradient
+                colors={['#FF6B9D', '#FFA06B']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.visibilityOptionGradient}
+              >
+                <View style={styles.visibilityIconContainer}>
+                  <Text style={styles.visibilityIcon}>👥</Text>
+                </View>
+                <View style={styles.visibilityTextContainer}>
+                  <Text style={styles.visibilityOptionTitle}>Followers Only</Text>
+                  <Text style={styles.visibilityOptionDescription}>
+                    Only your followers can see this
+                  </Text>
+                </View>
+                <View style={styles.visibilityArrow}>
+                  <Text style={styles.visibilityArrowIcon}>→</Text>
+                </View>
+              </LinearGradient>
+            </TouchableOpacity>
+          </View>
+
+          {/* Cancel Button */}
+          <TouchableOpacity
+            style={styles.visibilityCancelButton}
+            onPress={handleCancel}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.visibilityCancelText}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+      </BlurView>
+    </Modal>
+  );
+}
+
 export default function ProfileScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
@@ -331,6 +448,16 @@ export default function ProfileScreen() {
   const [showEditDisplayNameModal, setShowEditDisplayNameModal] = useState(false);
   const [newDisplayName, setNewDisplayName] = useState('');
 
+  // Announcement modal state
+  const [showAnnouncementModal, setShowAnnouncementModal] = useState(false);
+
+  // Visibility choice modal state
+  const [showVisibilityModal, setShowVisibilityModal] = useState(false);
+
+  // Active announcement state (for disabling the "+" button)
+  const [hasActiveAnnouncement, setHasActiveAnnouncement] = useState(false);
+  const [checkingAnnouncement, setCheckingAnnouncement] = useState(false);
+
   // Log auth state
   useEffect(() => {
     logger.log('🔐 Current user:', currentUser?.id);
@@ -356,6 +483,38 @@ export default function ProfileScreen() {
       logger.error('Error getting location:', error);
     }
   };
+
+  // Check if user has an active announcement (for own profile only)
+  const checkActiveAnnouncement = useCallback(async () => {
+    const isOwnProfile = currentUser?.id === userId;
+
+    if (!isOwnProfile || !currentUser) {
+      return;
+    }
+
+    try {
+      setCheckingAnnouncement(true);
+      logger.log('[checkActiveAnnouncement] Checking for active announcement');
+
+      const announcement = await getUserActiveAnnouncement(currentUser.id);
+      const hasActive = !!announcement;
+
+      logger.log('[checkActiveAnnouncement] Has active announcement:', hasActive);
+      setHasActiveAnnouncement(hasActive);
+    } catch (error) {
+      logger.error('[checkActiveAnnouncement] Error:', error);
+      setHasActiveAnnouncement(false);
+    } finally {
+      setCheckingAnnouncement(false);
+    }
+  }, [currentUser, userId]);
+
+  // Check for active announcement when screen is focused
+  useFocusEffect(
+    useCallback(() => {
+      checkActiveAnnouncement();
+    }, [checkActiveAnnouncement])
+  );
 
   const loadProfileData = async () => {
     logger.log('🔐 Loading profile for userId:', userId);
@@ -519,27 +678,27 @@ export default function ProfileScreen() {
           }),
 
         // Load followers count
-        supabase
-          .from('followers')
-          .select('*', { count: 'exact', head: true })
-          .eq('following_id', userId)
-          .then(({ count }) => {
-            setFollowersCount(count || 0);
-            return count;
-          }),
+        (async () => {
+          const { count } = await supabase
+            .from('followers')
+            .select('*', { count: 'exact', head: true })
+            .eq('following_id', userId);
+          setFollowersCount(count || 0);
+          return count;
+        })(),
 
         // Load friends count
-        supabase
-          .rpc('get_friends_count', { target_user_id: userId })
-          .then(({ data: friendsCount, error: friendsError }) => {
-            if (friendsError) {
-              logger.error('❌ Error loading friends count:', friendsError);
-              setFriendsCount(0);
-            } else {
-              setFriendsCount(friendsCount || 0);
-            }
-            return friendsCount;
-          }),
+        (async () => {
+          const { data: friendsCount, error: friendsError } = await supabase
+            .rpc('get_friends_count', { target_user_id: userId });
+          if (friendsError) {
+            logger.error('❌ Error loading friends count:', friendsError);
+            setFriendsCount(0);
+          } else {
+            setFriendsCount(friendsCount || 0);
+          }
+          return friendsCount;
+        })(),
       ];
 
       // If viewing own profile, load saved blips count
@@ -557,48 +716,48 @@ export default function ProfileScreen() {
       if (currentUser) {
         parallelPromises.push(
           // Check if following
-          supabase
-            .from('followers')
-            .select('id')
-            .eq('follower_id', currentUser.id)
-            .eq('following_id', userId)
-            .single()
-            .then(({ data: followData }) => {
-              setIsFollowing(!!followData);
-              return followData;
-            }),
+          (async () => {
+            const { data: followData } = await supabase
+              .from('followers')
+              .select('id')
+              .eq('follower_id', currentUser.id)
+              .eq('following_id', userId)
+              .single();
+            setIsFollowing(!!followData);
+            return followData;
+          })(),
 
           // Check if friend request sent
-          supabase
-            .from('friend_requests')
-            .select('id')
-            .eq('sender_id', currentUser.id)
-            .eq('receiver_id', userId)
-            .eq('status', 'pending')
-            .single()
-            .then(({ data: friendRequestData }) => {
-              setFriendRequestSent(!!friendRequestData);
-              return friendRequestData;
-            }),
+          (async () => {
+            const { data: friendRequestData } = await supabase
+              .from('friend_requests')
+              .select('id')
+              .eq('sender_id', currentUser.id)
+              .eq('receiver_id', userId)
+              .eq('status', 'pending')
+              .single();
+            setFriendRequestSent(!!friendRequestData);
+            return friendRequestData;
+          })(),
 
           // Check if already friends
-          supabase
-            .from('friend_requests')
-            .select('id')
-            .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${userId}),and(sender_id.eq.${userId},receiver_id.eq.${currentUser.id})`)
-            .eq('status', 'accepted')
-            .maybeSingle()
-            .then(({ data: acceptedFriendData }) => {
-              setAreFriends(!!acceptedFriendData);
-              return acceptedFriendData;
-            }),
+          (async () => {
+            const { data: acceptedFriendData } = await supabase
+              .from('friend_requests')
+              .select('id')
+              .or(`and(sender_id.eq.${currentUser.id},receiver_id.eq.${userId}),and(sender_id.eq.${userId},receiver_id.eq.${currentUser.id})`)
+              .eq('status', 'accepted')
+              .maybeSingle();
+            setAreFriends(!!acceptedFriendData);
+            return acceptedFriendData;
+          })(),
 
           // Check if blocked
-          isUserBlocked(userId)
-            .then(blocked => {
-              setIsBlocked(blocked);
-              return blocked;
-            })
+          (async () => {
+            const blocked = await isUserBlocked(userId);
+            setIsBlocked(blocked);
+            return blocked;
+          })()
         );
       }
 
@@ -881,8 +1040,8 @@ export default function ProfileScreen() {
           },
           {
             text: 'Save',
-            onPress: async (displayName) => {
-              await saveDisplayName(displayName || '');
+            onPress: (displayName?: string) => {
+              saveDisplayName(displayName || '');
             },
           },
         ],
@@ -1038,11 +1197,10 @@ export default function ProfileScreen() {
 
         androidOptions.push({
           text: 'Log Out',
-          style: 'destructive',
           onPress: handleLogout,
-        });
+        } as const);
 
-        Alert.alert('Menu', 'Choose an option', androidOptions);
+        Alert.alert('Menu', 'Choose an option', androidOptions as any);
       } else{
         const blockText = isBlocked ? 'Unblock this user' : 'Block this user';
         Alert.alert(
@@ -1315,12 +1473,20 @@ export default function ProfileScreen() {
         const usernameMap = new Map(usersData?.map(u => [u.id, u.username]) || []);
 
         // Transform to UserBlip format with actual usernames
-        const savedUserBlips = saved.map(blip => ({
-          ...blip,
+        const savedUserBlips: UserBlip[] = saved.map(blip => ({
+          id: blip.id,
+          user_id: blip.user_id,
           username: usernameMap.get(blip.user_id) || 'Unknown',
+          video_url: blip.video_url,
+          thumbnail_url: blip.thumbnail_url,
+          title: blip.title,
+          views_count: 0, // SavedBlip doesn't have views_count
+          latitude: blip.latitude,
+          longitude: blip.longitude,
           location_name: 'Loading...',
           likes_count: 0,
           comment_count: 0,
+          created_at: blip.blip_created_at,
         }));
         setSavedBlips(savedUserBlips);
       }
@@ -1386,7 +1552,7 @@ export default function ProfileScreen() {
       // Special case: show saved blips
       blipsCopy = savedBlips;
     } else if (selectedCategoryFilter) {
-      blipsCopy = blipsCopy.filter(blip => blip.category_id === selectedCategoryFilter);
+      blipsCopy = blipsCopy.filter(blip => (blip as any).category_id === selectedCategoryFilter);
     }
 
     // Then sort the filtered results
@@ -1576,11 +1742,8 @@ export default function ProfileScreen() {
                 ringThickness={4}
                 ringGap={3}
                 onPress={() => {
-                  // Navigate to explore tab filtered by this user's announcements
-                  router.push({
-                    pathname: '/tabs/explore',
-                    params: { userId: userId }
-                  });
+                  // Open announcement modal
+                  setShowAnnouncementModal(true);
                 }}
               />
 
@@ -1610,6 +1773,41 @@ export default function ProfileScreen() {
                     style={styles.editIconContainer}
                   >
                     <Text style={styles.editAvatarIcon}>✎</Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              )}
+
+              {/* Add announcement button - only show on own profile */}
+              {isOwnProfile && (
+                <TouchableOpacity
+                  style={[
+                    styles.addAnnouncementButton,
+                    hasActiveAnnouncement && styles.addAnnouncementButtonDisabled
+                  ]}
+                  onPress={() => {
+                    if (hasActiveAnnouncement) {
+                      // Show feedback when disabled
+                      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+                      Alert.alert(
+                        'Active Announcement',
+                        'You already have an active announcement. Delete it to post a new one.',
+                        [{ text: 'OK', style: 'default' }]
+                      );
+                      return;
+                    }
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    router.push('/blip/record');
+                  }}
+                  disabled={hasActiveAnnouncement}
+                  activeOpacity={hasActiveAnnouncement ? 1 : 0.7}
+                >
+                  <LinearGradient
+                    colors={hasActiveAnnouncement ? ['#999', '#666'] : ['#5B7FFF', '#9D6BFF']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.addAnnouncementIconContainer}
+                  >
+                    <Text style={styles.addAnnouncementIcon}>+</Text>
                   </LinearGradient>
                 </TouchableOpacity>
               )}
@@ -2515,9 +2713,9 @@ export default function ProfileScreen() {
                 />
               </View>
 
-              <View style={styles.reportModalActions}>
+              <View style={styles.deleteModalButtons}>
                 <TouchableOpacity
-                  style={[styles.reportCancelButton, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}
+                  style={[styles.reportSubmitButton, styles.cancelButton]}
                   onPress={() => {
                     setShowEditCategoryModal(false);
                     setCategoryToEdit(null);
@@ -2539,6 +2737,30 @@ export default function ProfileScreen() {
           </KeyboardAvoidingView>
         </View>
       </Modal>
+
+      {/* Announcement Modal */}
+      <AnnouncementModal
+        userId={userId}
+        visible={showAnnouncementModal}
+        onClose={() => {
+          setShowAnnouncementModal(false);
+          // Re-check active announcement status after modal closes
+          // (in case user deleted their announcement)
+          checkActiveAnnouncement();
+        }}
+      />
+
+      {/* Visibility Choice Modal - shown after recording */}
+      <VisibilityChoiceModal
+        visible={showVisibilityModal}
+        onSelectVisibility={(visibility) => {
+          // This will be called after recording is complete
+          // The camera screen should handle posting the announcement with the selected visibility
+          setShowVisibilityModal(false);
+          logger.log('Selected visibility:', visibility);
+        }}
+        onCancel={() => setShowVisibilityModal(false)}
+      />
     </View>
   );
 }
@@ -2763,6 +2985,42 @@ const styles = StyleSheet.create({
   editAvatarIcon: {
     fontSize: 18,
     color: '#FFFFFF',
+  },
+  addAnnouncementButton: {
+    position: 'absolute',
+    top: 2,
+    left: 2,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#5B7FFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 3,
+    borderColor: '#0A0A0A',
+    shadowColor: '#5B7FFF',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.5,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  addAnnouncementButtonDisabled: {
+    opacity: 0.5,
+    shadowColor: '#666',
+    shadowOpacity: 0.3,
+  },
+  addAnnouncementIconContainer: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  addAnnouncementIcon: {
+    fontSize: 24,
+    color: '#FFFFFF',
+    fontWeight: 'bold',
+    marginTop: -2,
   },
   displayName: {
     fontSize: 28,
@@ -3681,6 +3939,114 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.8,
     shadowRadius: 6,
+  },
+
+  // Visibility Choice Modal Styles
+  visibilityModalOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+  },
+  visibilityModalContainer: {
+    width: width - 48,
+    backgroundColor: '#1A1A1A',
+    borderRadius: 24,
+    padding: 24,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.5,
+    shadowRadius: 20,
+    elevation: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+  },
+  visibilityModalHeader: {
+    marginBottom: 24,
+    alignItems: 'center',
+  },
+  visibilityModalTitle: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  visibilityModalSubtitle: {
+    fontSize: 14,
+    color: 'rgba(255, 255, 255, 0.6)',
+    textAlign: 'center',
+  },
+  visibilityOptionsContainer: {
+    gap: 16,
+    marginBottom: 24,
+  },
+  visibilityOption: {
+    borderRadius: 16,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  visibilityOptionGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 20,
+    gap: 16,
+  },
+  visibilityIconContainer: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: 'rgba(255, 255, 255, 0.3)',
+  },
+  visibilityIcon: {
+    fontSize: 28,
+  },
+  visibilityTextContainer: {
+    flex: 1,
+  },
+  visibilityOptionTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  visibilityOptionDescription: {
+    fontSize: 13,
+    color: 'rgba(255, 255, 255, 0.8)',
+  },
+  visibilityArrow: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  visibilityArrowIcon: {
+    fontSize: 18,
+    color: '#FFFFFF',
+    fontWeight: 'bold',
+  },
+  visibilityCancelButton: {
+    padding: 16,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+  },
+  visibilityCancelText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.7)',
   },
 
 });

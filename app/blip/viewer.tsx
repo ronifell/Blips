@@ -938,7 +938,14 @@ export default function BlipViewer() {
     }
 
     try {
-      await updateBlip(blipId, { visibility });
+      // Convert visibility to is_public and friends_only flags
+      const updateData = visibility === 'public'
+        ? { is_public: true, friends_only: false }
+        : visibility === 'friends_only'
+        ? { is_public: false, friends_only: true }
+        : { is_public: false, friends_only: false };
+
+      await updateBlip(blipId, updateData);
 
       // Success haptic feedback
       try {
@@ -1440,7 +1447,7 @@ export default function BlipViewer() {
           loadCommentCount(); // Reload count when closing
         }}
         blipId={blipId}
-        blipOwnerId={blipOwnerId}
+        blipOwnerId={blipOwnerId || ''}
         blipLatitude={blipLatitude}
         blipLongitude={blipLongitude}
         isRemoteAccess={isRemoteAccess}
