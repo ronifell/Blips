@@ -151,6 +151,11 @@ export async function getNearbyAnnouncements(
     // Transform to Announcement format
     // The database function already returns user data joined
     const result: Announcement[] = announcements
+      .filter((announcement: any) => {
+        // CRITICAL: Never show user their own announcements in Explorer
+        // User can view their own announcement from their profile
+        return announcement.user_id !== user?.id;
+      })
       .map((announcement: any) => {
         return {
           id: announcement.id,
@@ -366,21 +371,15 @@ export async function getUserActiveAnnouncements(userId: string): Promise<any[]>
   try {
     const { data: { user: currentUser } } = await supabase.auth.getUser();
 
-    // Get announcements from the 'blips' table that are less than 24 hours old
-    const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    // CRITICAL: Query the 'announcements' table (NOT 'blips')
+    // Get announcements that haven't expired yet (expires_at > now())
+    const now = new Date().toISOString();
 
-    // CRITICAL SECURITY FIX: Only fetch PUBLIC blips for announcements
-    // - Filter by user_id (specific user's content only)
-    // - Filter by visibility = 'public' (NEVER show private blips)
-    // - Filter by is_personalized = false (NEVER show personalized blips)
-    // - Filter by time (within last 24 hours)
     const { data: announcements, error } = await supabase
-      .from('blips')
-      .select('id, user_id, video_url, thumbnail_url, created_at, views_count, latitude, longitude, visibility, is_personalized')
+      .from('announcements')
+      .select('id, user_id, video_url, thumbnail_url, created_at, views_count, latitude, longitude, visibility, expires_at')
       .eq('user_id', userId)
-      .eq('visibility', 'public')
-      .eq('is_personalized', false)
-      .gte('created_at', twentyFourHoursAgo)
+      .gte('expires_at', now)
       .order('created_at', { ascending: false });
 
     if (error) {
@@ -400,12 +399,12 @@ export async function getUserActiveAnnouncements(userId: string): Promise<any[]>
     // Check which announcements the current user has viewed
     const announcementIds = announcements.map(a => a.id);
     const { data: views } = await supabase
-      .from('blip_views')
-      .select('blip_id')
+      .from('announcement_views')
+      .select('announcement_id')
       .eq('viewer_id', currentUser.id)
-      .in('blip_id', announcementIds);
+      .in('announcement_id', announcementIds);
 
-    const viewedIds = new Set(views?.map(v => v.blip_id) || []);
+    const viewedIds = new Set(views?.map(v => v.announcement_id) || []);
 
     return announcements.map(announcement => ({
       ...announcement,
