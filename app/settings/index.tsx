@@ -167,7 +167,7 @@ export default function SettingsScreen() {
             try {
               logger.log('🔐 [Password Reset] Sending password reset email...');
 
-              const { error } = await supabase.auth.resetPasswordForEmail(user.email, {
+              const { error } = await supabase.auth.resetPasswordForEmail(user.email || '', {
                 redirectTo: 'https://blipsdigital.com/reset-password',
               });
 

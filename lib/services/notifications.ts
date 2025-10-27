@@ -660,11 +660,14 @@ export async function sendDirectMessageNotification(
 
 /**
  * Send notification to followers when someone posts an announcement
+ * Only notifies followers within 20 miles of the announcement location
  */
 export async function sendAnnouncementNotification(
   creatorId: string,
   creatorUsername: string,
-  blipId: string
+  announcementId: string,
+  announcementLat: number,
+  announcementLon: number
 ): Promise<void> {
   try {
     // Get all users who are following the creator
@@ -678,24 +681,54 @@ export async function sendAnnouncementNotification(
       return;
     }
 
-    logger.log(`Sending announcement notifications to ${followers.length} followers`);
+    // Get follower IDs
+    const followerIds = followers.map(f => f.follower_id);
 
-    // Send push notification to each follower
-    for (const follower of followers) {
-      await sendPushNotification(
-        follower.follower_id,
-        '📢 New Announcement!',
-        `@${creatorUsername} just posted an announcement`,
-        {
-          type: 'announcement',
-          blipId,
-          creatorId,
-          creatorUsername,
-        }
-      );
+    // Get followers' last known locations (only recent ones - within last 4 hours)
+    const fourHoursAgo = new Date();
+    fourHoursAgo.setHours(fourHoursAgo.getHours() - 4);
+
+    const { data: followerLocations } = await supabase
+      .from('users')
+      .select('id, last_known_lat, last_known_lon, last_location_update')
+      .in('id', followerIds)
+      .not('last_known_lat', 'is', null)
+      .not('last_known_lon', 'is', null)
+      .gte('last_location_update', fourHoursAgo.toISOString());
+
+    if (!followerLocations || followerLocations.length === 0) {
+      logger.log('No followers with recent location data');
+      return;
     }
 
-    logger.log('✅ Announcement notifications sent successfully');
+    // Find followers within 20 miles and send notifications (no distance in message)
+    let notificationsSent = 0;
+    for (const follower of followerLocations) {
+      const distance = calculateDistance(
+        announcementLat,
+        announcementLon,
+        follower.last_known_lat!,
+        follower.last_known_lon!
+      );
+
+      // Only notify if within 20 miles (Explorer radius)
+      if (distance <= 20) {
+        await sendPushNotification(
+          follower.id,
+          '📢 New Announcement!',
+          `@${creatorUsername} just posted an announcement`,
+          {
+            type: 'announcement',
+            announcementId,
+            creatorId,
+            creatorUsername,
+          }
+        );
+        notificationsSent++;
+      }
+    }
+
+    logger.log(`✅ Sent ${notificationsSent} announcement notifications`);
   } catch (error) {
     logger.error('Error sending announcement notifications:', error);
     // Don't throw - notification failure shouldn't break announcement posting

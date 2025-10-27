@@ -24,6 +24,7 @@ import Animated, {
   runOnJS,
   FadeIn,
   FadeOut,
+  type SharedValue,
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import {
@@ -536,6 +537,8 @@ function VideoItem({
               if (Platform.OS === 'ios') {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               }
+              // Pause video before navigating
+              localVideoRef.current?.pauseAsync();
               router.push({
                 pathname: '/profile/[userId]',
                 params: { userId: announcement.user.id }
@@ -550,6 +553,8 @@ function VideoItem({
               ringThickness={2.5}
               ringGap={2}
               onPress={() => {
+                // Pause video before navigating
+                localVideoRef.current?.pauseAsync();
                 router.push({
                   pathname: '/profile/[userId]',
                   params: { userId: announcement.user.id }
@@ -559,14 +564,29 @@ function VideoItem({
           </TouchableOpacity>
 
           <View style={styles.usernameContainer}>
-            <View style={styles.usernameRow}>
-              <Text style={styles.username} numberOfLines={1}>
-                {announcement.user.username}
-              </Text>
-              {announcement.user.is_verified && (
-                <Ionicons name="checkmark-circle" size={16} color={colors.accent} style={styles.verifiedIcon} />
-              )}
-            </View>
+            <TouchableOpacity
+              onPress={() => {
+                if (Platform.OS === 'ios') {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                }
+                // Pause video before navigating
+                localVideoRef.current?.pauseAsync();
+                router.push({
+                  pathname: '/profile/[userId]',
+                  params: { userId: announcement.user.id }
+                });
+              }}
+              activeOpacity={0.7}
+            >
+              <View style={styles.usernameRow}>
+                <Text style={styles.username} numberOfLines={1}>
+                  {announcement.user.username}
+                </Text>
+                {announcement.user.is_verified && (
+                  <Ionicons name="checkmark-circle" size={16} color={colors.accent} style={styles.verifiedIcon} />
+                )}
+              </View>
+            </TouchableOpacity>
             {/* Timestamp */}
             <Text style={styles.timestamp}>
               {formatTimeAgo(announcement.created_at)}
@@ -745,7 +765,7 @@ const styles = StyleSheet.create({
   timestamp: {
     fontSize: typography.fontSize.sm,
     fontWeight: typography.fontWeight.medium,
-    color: colors.textSecondary,
+    color: '#FFFFFF',
     marginTop: 2,
     textShadowColor: 'rgba(0, 0, 0, 0.75)',
     textShadowOffset: { width: 0, height: 1 },

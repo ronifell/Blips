@@ -3,6 +3,7 @@ import { logger } from '../utils/logger';
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getAllBlockedUserIds } from './blocks';
+import { sendAnnouncementNotification } from './notifications';
 import {
   Announcement as BaseAnnouncement,
   AnnouncementResult,
@@ -293,7 +294,7 @@ export async function followUser(userId: string): Promise<boolean> {
 
     // Check if already following
     const { data: existingFollow } = await supabase
-      .from('follows')
+      .from('followers')
       .select('id')
       .eq('follower_id', user.id)
       .eq('following_id', userId)
@@ -306,7 +307,7 @@ export async function followUser(userId: string): Promise<boolean> {
 
     // Follow
     const { error } = await supabase
-      .from('follows')
+      .from('followers')
       .insert([
         {
           follower_id: user.id,
@@ -538,21 +539,14 @@ export async function getUserActiveAnnouncement(userId: string): Promise<BaseAnn
   try {
     logger.log('[getUserActiveAnnouncement] Checking for active announcement for user:', userId);
 
-    // Calculate 24 hours ago
-    const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-
-    // CRITICAL SECURITY FIX: Only fetch PUBLIC blips for announcements
+    // Check if user has an active announcement (not yet expired)
     // - Filter by user_id (specific user's content only)
-    // - Filter by visibility = 'public' (NEVER show private blips)
-    // - Filter by is_personalized = false (NEVER show personalized blips)
-    // - Filter by time (within last 24 hours)
+    // - Filter by expires_at (only announcements that haven't expired)
     const { data: announcements, error } = await supabase
-      .from('blips')
-      .select('id, user_id, video_url, thumbnail_url, latitude, longitude, visibility, views_count, created_at, is_personalized')
+      .from('announcements')
+      .select('id, user_id, video_url, thumbnail_url, latitude, longitude, visibility, views_count, created_at, expires_at')
       .eq('user_id', userId)
-      .eq('visibility', 'public')
-      .eq('is_personalized', false)
-      .gte('created_at', twentyFourHoursAgo)
+      .gte('expires_at', new Date().toISOString())
       .order('created_at', { ascending: false })
       .limit(1);
 
@@ -710,9 +704,9 @@ export async function createAnnouncement(
       };
     }
 
-    // Create the announcement (as a public blip)
+    // Create the announcement in the announcements table
     const { data: announcement, error } = await supabase
-      .from('blips')
+      .from('announcements')
       .insert([
         {
           user_id: user.id,
@@ -720,11 +714,11 @@ export async function createAnnouncement(
           thumbnail_url: input.thumbnail_url || null,
           latitude: input.latitude,
           longitude: input.longitude,
-          visibility: 'public', // Announcements are always public
+          visibility: input.visibility, // 'public' or 'followers_only'
           views_count: 0,
         },
       ])
-      .select('id, user_id, video_url, thumbnail_url, latitude, longitude, visibility, views_count, created_at')
+      .select('id, user_id, video_url, thumbnail_url, latitude, longitude, visibility, views_count, created_at, expires_at')
       .single();
 
     if (error) {
@@ -744,16 +738,36 @@ export async function createAnnouncement(
       };
     }
 
-    // Calculate expires_at
-    const createdAt = new Date(announcement.created_at);
-    const expiresAt = new Date(createdAt.getTime() + 24 * 60 * 60 * 1000);
-
-    const result: BaseAnnouncement = {
-      ...announcement,
-      expires_at: expiresAt.toISOString(),
-    };
+    // expires_at is automatically set by database (NOW() + 24 hours)
+    const result: BaseAnnouncement = announcement as BaseAnnouncement;
 
     logger.log('[createAnnouncement] Successfully created announcement:', result.id);
+
+    // Send notifications to followers within 20 miles (async, don't wait)
+    // Get user's username for notification
+    try {
+      const { data: userData } = await supabase
+        .from('users')
+        .select('username')
+        .eq('id', user.id)
+        .single();
+
+      if (userData?.username) {
+        // Send notifications asynchronously (don't block announcement creation)
+        sendAnnouncementNotification(
+          user.id,
+          userData.username,
+          result.id,
+          input.latitude,
+          input.longitude
+        ).catch(error => {
+          logger.error('[createAnnouncement] Error sending notifications:', error);
+        });
+      }
+    } catch (notifError) {
+      logger.error('[createAnnouncement] Error fetching user data for notifications:', notifError);
+      // Don't fail announcement creation if notification fails
+    }
 
     return {
       success: true,

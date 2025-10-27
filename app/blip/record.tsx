@@ -10,6 +10,7 @@ import * as MediaLibrary from 'expo-media-library';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { uploadVideo } from '../../lib/services/storage';
 import { createBlip } from '../../lib/services/blips';
+import { createAnnouncement } from '../../lib/services/announcements';
 import { supabase } from '../../lib/supabase';
 import { logger } from '../../lib/utils/logger';
 import { getUserCategories } from '../../services/categoryService';
@@ -524,37 +525,22 @@ export default function RecordScreen() {
       const { videoUrl, thumbnailUrl, filePath } = await Promise.race([uploadPromise, timeoutPromise]);
       logger.log('Video uploaded successfully');
 
-      logger.log('Creating announcement blip in database...');
-      // Create a public blip - announcements are always public visibility
-      // The announcement visibility determines who sees it in the Explorer page
-      const blipData = await createBlip({
+      logger.log('Creating announcement in database...');
+      // Create announcement with the selected visibility
+      const result = await createAnnouncement({
         video_url: videoUrl,
         thumbnail_url: thumbnailUrl,
         latitude: capturedLocation.latitude,
         longitude: capturedLocation.longitude,
-        duration: recordingTime,
-        visibility: 'public', // Announcements use public blips
-        is_scheduled: false,
-        category_id: selectedCategory || undefined,
-        allow_video_replies: false, // Announcements don't allow video replies
-        is_personalized: false,
+        visibility: announcementVisibility, // 'public' or 'followers_only'
       });
 
-      // Get user's username for the notification
-      const { data: userData } = await supabase
-        .from('users')
-        .select('username')
-        .eq('id', user.id)
-        .single();
-
-      const username = userData?.username || 'Someone';
-
-      // Send announcement notification to followers (don't await - run in background)
-      if (blipData) {
-        sendAnnouncementNotification(user.id, username, blipData.id).catch((err) => {
-          logger.error('Failed to send announcement notification:', err);
-        });
+      if (!result.success || !result.data) {
+        throw new Error(result.message || 'Failed to create announcement');
       }
+
+      const announcementData = result.data;
+      logger.log('Announcement created successfully:', announcementData.id);
 
       // CLEANUP: Delete original recorded video file
       try {

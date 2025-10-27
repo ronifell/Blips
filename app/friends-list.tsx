@@ -60,28 +60,44 @@ export default function FriendsListScreen() {
       setIsLoading(true);
       setLoadError(null);
 
-      // Get all accepted friend requests where user is either sender or receiver
-      const { data: friendRequests, error: friendRequestsError } = await supabase
-        .from('friend_requests')
-        .select('sender_id, receiver_id')
-        .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
-        .eq('status', 'accepted');
+      // Get users that this user follows
+      const { data: following, error: followingError } = await supabase
+        .from('followers')
+        .select('following_id')
+        .eq('follower_id', userId);
 
-      if (friendRequestsError) {
-        throw friendRequestsError;
+      if (followingError) {
+        throw followingError;
       }
 
-      if (!friendRequests || friendRequests.length === 0) {
+      // Get users that follow this user
+      const { data: followersData, error: followersError } = await supabase
+        .from('followers')
+        .select('follower_id')
+        .eq('following_id', userId);
+
+      if (followersError) {
+        throw followersError;
+      }
+
+      if (!following || !followersData || following.length === 0 || followersData.length === 0) {
         setFriends([]);
         setFilteredFriends([]);
         setIsLoading(false);
         return;
       }
 
-      // Extract friend IDs (the other person in each request)
-      const friendIds = friendRequests.map(req =>
-        req.sender_id === userId ? req.receiver_id : req.sender_id
-      );
+      // Find mutual follows (friends = people you follow who also follow you back)
+      const followingIds = new Set(following.map(f => f.following_id));
+      const followerIds = followersData.map(f => f.follower_id);
+      const friendIds = followerIds.filter(id => followingIds.has(id));
+
+      if (friendIds.length === 0) {
+        setFriends([]);
+        setFilteredFriends([]);
+        setIsLoading(false);
+        return;
+      }
 
       // Get friend details
       const { data: friendsData, error: friendsError } = await supabase
