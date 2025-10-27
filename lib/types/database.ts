@@ -66,6 +66,8 @@ export interface CreateBlipInput {
   is_scheduled?: boolean;
   category_id?: string;
   allow_video_replies?: boolean;
+  is_personalized?: boolean;
+  recipient_ids?: string[];
 }
 
 export interface UpdateBlipInput {

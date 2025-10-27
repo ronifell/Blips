@@ -38,6 +38,7 @@ import CategoryCardRedesigned from '../../components/CategoryCardRedesigned';
 import * as Haptics from 'expo-haptics';
 import { isUserBlocked, blockUser, unblockUser, isBlockedBy } from '../../lib/services/blocks';
 import { CATEGORY_COLORS, getCategoryGradient } from '../../lib/constants/categoryColors';
+import StoryRingAvatar from '../../components/StoryRingAvatar';
 
 const { width } = Dimensions.get('window');
 const CARD_WIDTH = (width - 48) / 2;
@@ -1563,27 +1564,25 @@ export default function ProfileScreen() {
             )}
 
             <View style={styles.avatarContainer}>
-              {/* Multi-Layer Glow Effects */}
+              {/* Story Ring Avatar with multi-layer glow */}
               <View style={styles.avatarGlowOuter} />
               <View style={styles.avatarGlowMiddle} />
               <View style={styles.avatarGlowInner} />
 
-              <View style={styles.avatar}>
-                {profile.avatar_url ? (
-                  <Image source={{ uri: profile.avatar_url }} style={styles.avatarImage} />
-                ) : (
-                  <LinearGradient
-                    colors={['#FF6B9D', '#C44FB3', '#FFA06B']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.avatarPlaceholderGradient}
-                  >
-                    <Text style={styles.avatarPlaceholder}>
-                      {profile.display_name?.charAt(0).toUpperCase() || profile.username.charAt(0).toUpperCase()}
-                    </Text>
-                  </LinearGradient>
-                )}
-              </View>
+              <StoryRingAvatar
+                userId={userId}
+                avatarUrl={profile.avatar_url}
+                size={120}
+                ringThickness={4}
+                ringGap={3}
+                onPress={() => {
+                  // Navigate to explore tab filtered by this user's announcements
+                  router.push({
+                    pathname: '/tabs/explore',
+                    params: { userId: userId }
+                  });
+                }}
+              />
 
               {/* Verified badge with enhanced glow - only show for verified users */}
               {profile.is_verified && (

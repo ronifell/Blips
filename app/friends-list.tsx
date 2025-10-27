@@ -16,6 +16,7 @@ import { useDarkMode } from '../lib/contexts/DarkModeContext';
 import { Ionicons } from '@expo/vector-icons';
 import { logger } from '@/lib/utils/logger';
 import { EmptyState } from '@/components/EmptyState';
+import StoryRingAvatar from '@/components/StoryRingAvatar';
 
 interface Friend {
   id: string;
@@ -113,17 +114,17 @@ export default function FriendsListScreen() {
         params: { userId: item.id }
       })}
     >
-      <View style={styles.friendAvatar}>
-        {item.avatar_url ? (
-          <Image source={{ uri: item.avatar_url }} style={styles.friendAvatarImage} />
-        ) : (
-          <View style={styles.friendAvatarPlaceholder}>
-            <Text style={styles.friendAvatarText}>
-              {item.username.charAt(0).toUpperCase()}
-            </Text>
-          </View>
-        )}
-      </View>
+      <StoryRingAvatar
+        userId={item.id}
+        avatarUrl={item.avatar_url}
+        size={50}
+        ringThickness={2.5}
+        ringGap={2}
+        onPress={() => router.push({
+          pathname: '/profile/[userId]',
+          params: { userId: item.id }
+        })}
+      />
       <View style={styles.friendInfo}>
         <Text style={[styles.friendUsername, { color: isDarkMode ? '#FFFFFF' : '#000' }]}>
           @{item.username}

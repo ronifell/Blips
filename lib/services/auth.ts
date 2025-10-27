@@ -84,9 +84,29 @@ export async function getCurrentUserId(): Promise<string | null> {
 
 /**
  * Sign out
+ * CRITICAL: Clear push token to prevent self-notification bug when switching accounts
  */
 export async function signOut(): Promise<void> {
   try {
+    // Get current user before signing out
+    const { data: { user } } = await supabase.auth.getUser();
+
+    // Clear push token to prevent notifications going to wrong user
+    if (user) {
+      try {
+        await supabase
+          .from('users')
+          .update({ push_token: null })
+          .eq('id', user.id);
+
+        logger.log('Push token cleared for user:', user.id);
+      } catch (tokenError) {
+        logger.error('Error clearing push token (non-critical):', tokenError);
+        // Continue with sign out even if token clearing fails
+      }
+    }
+
+    // Proceed with sign out
     await supabase.auth.signOut();
   } catch (error) {
     logger.error('Error signing out:', error);

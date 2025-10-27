@@ -76,6 +76,21 @@ export default function FriendRequestsScreen() {
 
       if (updateError) throw updateError;
 
+      // Auto-follow the sender when accepting their friend request
+      const { error: followError } = await supabase
+        .from('followers')
+        .insert([
+          {
+            follower_id: user.id,
+            following_id: senderId,
+          },
+        ]);
+
+      // Ignore duplicate key errors (user may already be following)
+      if (followError && followError.code !== '23505') {
+        logger.error('Error creating follower relationship:', followError);
+      }
+
       // Remove from the list
       setFriendRequests(prev => prev.filter(req => req.id !== requestId));
 

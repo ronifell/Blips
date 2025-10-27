@@ -56,8 +56,35 @@ export async function createBlip(input: CreateBlipInput): Promise<Blip | null> {
       throw error;
     }
 
+    // CRITICAL FIX: Insert recipients into blip_recipients table for personalized blips
+    // This ensures privacy filtering works correctly for personalized blips
+    if (data && input.is_personalized && input.recipient_ids && input.recipient_ids.length > 0) {
+      try {
+        const recipientRecords = input.recipient_ids.map(recipientId => ({
+          blip_id: data.id,
+          recipient_id: recipientId,
+        }));
+
+        const { error: recipientError } = await supabase
+          .from('blip_recipients')
+          .insert(recipientRecords);
+
+        if (recipientError) {
+          logger.error('Error inserting blip recipients:', recipientError);
+          // Don't throw - we want the blip to still be created even if recipient insertion fails
+          // But log this as critical since it's a privacy issue
+          logger.error('CRITICAL: Personalized blip created without recipients in blip_recipients table!');
+        } else {
+          logger.log(`Successfully inserted ${recipientRecords.length} recipients for personalized blip ${data.id}`);
+        }
+      } catch (recipientInsertError) {
+        logger.error('Error in recipient insertion:', recipientInsertError);
+      }
+    }
+
     // Notify nearby friends about the new blip
     // ONLY for immediate blips, NOT for scheduled blips (they get notified when activated)
+    // ALSO skip personalized blips - they get their own targeted notifications in record.tsx
     try {
       const { data: userData } = await supabase
         .from('users')
@@ -65,7 +92,7 @@ export async function createBlip(input: CreateBlipInput): Promise<Blip | null> {
         .eq('id', user.id)
         .single();
 
-      if (userData && data && !input.is_scheduled) {
+      if (userData && data && !input.is_scheduled && !input.is_personalized) {
         await notifyNearbyFriendsOfNewBlip(
           user.id,
           userData.username,

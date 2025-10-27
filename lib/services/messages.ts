@@ -1,5 +1,6 @@
 import { supabase } from '../supabase';
 import { logger } from '../utils/logger';
+import { sendDirectMessageNotification } from './notifications';
 
 export interface Conversation {
   id: string;
@@ -158,6 +159,34 @@ export async function sendMessage(
     if (error) {
       logger.error('Error sending message:', error);
       throw error;
+    }
+
+    // Send push notification to the recipient
+    // Get the conversation to find the recipient
+    const { data: conversation } = await supabase
+      .from('conversations')
+      .select('participant1_id, participant2_id')
+      .eq('id', conversationId)
+      .single();
+
+    if (conversation) {
+      // Find the recipient (the other participant)
+      const recipientId = conversation.participant1_id === user.id
+        ? conversation.participant2_id
+        : conversation.participant1_id;
+
+      // Get sender's username
+      const senderUsername = data.sender?.username || 'Someone';
+
+      // Send notification (don't await - run in background)
+      sendDirectMessageNotification(
+        recipientId,
+        senderUsername,
+        conversationId,
+        data.id
+      ).catch(err => {
+        logger.error('Failed to send message notification:', err);
+      });
     }
 
     return data as Message;

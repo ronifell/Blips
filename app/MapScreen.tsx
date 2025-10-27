@@ -229,7 +229,7 @@ const ClusterMarker = React.memo(({ count, blips }: { count: number; blips: Blip
 });
 
 // BlipMarker component to show user avatar with React.memo
-const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFriendsOnly, isPersonalized, borderColor }: { blipId: string; userId: string; hasViewed?: boolean; isScheduled?: boolean; isFriendsOnly?: boolean; isPersonalized?: boolean; borderColor?: string }) => {
+const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFriendsOnly, isPersonalized, isPersonalizedSent, borderColor }: { blipId: string; userId: string; hasViewed?: boolean; isScheduled?: boolean; isFriendsOnly?: boolean; isPersonalized?: boolean; isPersonalizedSent?: boolean; borderColor?: string }) => {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [username, setUsername] = useState<string>('');
   const [isVerified, setIsVerified] = useState<boolean>(false);
@@ -310,10 +310,14 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFrien
             <Ionicons name="lock-closed" size={10} color="#9B59B6" />
           </View>
         )}
-        {/* Personalized blip heart badge */}
+        {/* Personalized blip heart badge - different icon for sent vs received */}
         {isPersonalized && (
           <View style={styles.heartBadge}>
-            <Ionicons name="heart" size={10} color="#FF6B9D" />
+            {isPersonalizedSent ? (
+              <Ionicons name="paper-plane" size={10} color="#9B59B6" />
+            ) : (
+              <Ionicons name="heart" size={10} color="#FF6B9D" />
+            )}
           </View>
         )}
         {/* Pin point with gradient color */}
@@ -329,6 +333,7 @@ const BlipMarker = React.memo(({ blipId, userId, hasViewed, isScheduled, isFrien
     prevProps.blipId === nextProps.blipId &&
     prevProps.userId === nextProps.userId &&
     prevProps.hasViewed === nextProps.hasViewed &&
+    prevProps.isPersonalizedSent === nextProps.isPersonalizedSent &&
     prevProps.isScheduled === nextProps.isScheduled &&
     prevProps.isFriendsOnly === nextProps.isFriendsOnly &&
     prevProps.isPersonalized === nextProps.isPersonalized &&
@@ -1569,6 +1574,13 @@ export default function MapScreen() {
   const filteredBlips = useMemo(() => {
     logger.log('🔍 Filtering blips. Total:', blips.length, 'Filter:', activeFilter, 'Recently Viewed:', showRecentlyViewed);
 
+    // Helper function to check if a personalized blip should always be shown
+    // Personalized blips are already filtered by backend to only include blips where user is recipient or creator
+    // So any personalized blip in the array should be shown regardless of other filters
+    const isPersonalizedForUser = (blip: any) => {
+      return blip.is_personalized === true && user;
+    };
+
     // If Recently Viewed filter is active, show only grace period blips
     if (showRecentlyViewed) {
       // Filter to show only blips viewed 1-7 days ago (already filtered by backend)
@@ -1599,20 +1611,27 @@ export default function MapScreen() {
     }
 
     // Otherwise apply regular filters (to category-filtered set)
+    // IMPORTANT: Always include personalized blips regardless of filter
     if (activeFilter === 'My Blips' && user) {
-      const filtered = categoryFilteredBlips.filter(blip => blip.user_id === user.id);
+      const filtered = categoryFilteredBlips.filter(blip =>
+        blip.user_id === user.id || isPersonalizedForUser(blip)
+      );
       logger.log('🔍 After My Blips filter:', filtered.length);
       return filtered;
     }
 
     if (activeFilter === 'Following' && user) {
-      const filtered = categoryFilteredBlips.filter(blip => followingIds.includes(blip.user_id));
+      const filtered = categoryFilteredBlips.filter(blip =>
+        followingIds.includes(blip.user_id) || isPersonalizedForUser(blip)
+      );
       logger.log('🔍 After Following filter:', filtered.length);
       return filtered;
     }
 
     if (activeFilter === 'Friends' && user) {
-      const filtered = categoryFilteredBlips.filter(blip => friendIds.includes(blip.user_id));
+      const filtered = categoryFilteredBlips.filter(blip =>
+        friendIds.includes(blip.user_id) || isPersonalizedForUser(blip)
+      );
       logger.log('🔍 After Friends filter:', filtered.length);
       return filtered;
     }
@@ -1953,6 +1972,7 @@ export default function MapScreen() {
               isScheduled={blip.is_scheduled}
               isFriendsOnly={blip.visibility === 'friends_only'}
               isPersonalized={blip.is_personalized}
+              isPersonalizedSent={blip.is_personalized && blip.user_id === user?.id}
               borderColor={getMarkerBorderColor(blip, categoryColors, user?.id, friendIds, followingIds, activeFilter)}
             />
           </Marker>
@@ -2267,6 +2287,11 @@ export default function MapScreen() {
               setFilterCategoryName('');
               setActiveFilter('Public');
               setSelectedFilter('public');
+
+              // Manually refetch blips to ensure view refreshes after closing category filter
+              if (location) {
+                fetchNearbyBlips(location.latitude, location.longitude);
+              }
             }}
           >
             <MaterialCommunityIcons name="close" size={20} color="#666" />

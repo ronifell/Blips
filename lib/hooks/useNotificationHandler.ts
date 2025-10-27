@@ -145,6 +145,48 @@ export function useNotificationHandler() {
           router.push('/tabs/notifications?tab=video-replies');
           break;
 
+        case 'personalized_blip':
+          // Navigate to map and focus on the personalized blip
+          if (data.blipId) {
+            router.push({
+              pathname: '/MapScreen',
+              params: {
+                focusBlipId: data.blipId,
+              },
+            });
+          }
+          break;
+
+        case 'direct_message':
+          // Navigate to the conversation
+          if (data.conversationId) {
+            router.push({
+              pathname: '/messages/conversation',
+              params: {
+                conversationId: data.conversationId,
+              },
+            });
+          } else {
+            // If no conversation ID, just navigate to messages tab
+            router.push('/tabs/messages');
+          }
+          break;
+
+        case 'announcement':
+          // Navigate to explore tab to view the announcement
+          if (data.blipId) {
+            router.push({
+              pathname: '/tabs/explore',
+              params: {
+                focusBlipId: data.blipId,
+              },
+            });
+          } else {
+            // If no blip ID, just navigate to explore tab
+            router.push('/tabs/explore');
+          }
+          break;
+
         default:
           logger.log('Unknown notification type:', type);
           break;

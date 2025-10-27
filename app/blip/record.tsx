@@ -15,7 +15,7 @@ import { logger } from '../../lib/utils/logger';
 import { getUserCategories } from '../../services/categoryService';
 import { Category } from '../../types/category';
 import RecipientSelector from '../../components/RecipientSelector';
-import { sendPersonalizedBlipNotifications } from '../../lib/services/notifications';
+import { sendPersonalizedBlipNotifications, sendAnnouncementNotification } from '../../lib/services/notifications';
 
 export default function RecordScreen() {
   const router = useRouter();
@@ -39,6 +39,7 @@ export default function RecordScreen() {
   const [selectedRecipients, setSelectedRecipients] = useState<string[]>([]);
   const [recipientUsernames, setRecipientUsernames] = useState<string[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string>('');
+  const [showAnnouncementMenu, setShowAnnouncementMenu] = useState(false);
   // New camera features
   const [flashMode, setFlashMode] = useState<'off' | 'on' | 'auto' | 'torch'>('off');
   const [showGrid, setShowGrid] = useState(false);
@@ -445,8 +446,154 @@ export default function RecordScreen() {
       // Haptics may not be available on all devices
     }
 
+    // Pause video before opening modal
+    if (videoRef.current) {
+      await videoRef.current.pauseAsync();
+    }
+
     setSelectedPrivacy(privacy);
+    setShowPostOptionsModal(true);
+  };
+
+  const handlePersonalizedBlipSelection = async () => {
+    // Light haptic feedback for personalized blip selection
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    setSelectedPrivacy('public'); // Personalized blips are public
     setShowRecipientSelector(true);
+  };
+
+  const handleAnnouncementSelection = async () => {
+    // Light haptic feedback for announcement selection
+    try {
+      await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (error) {
+      // Haptics may not be available on all devices
+    }
+
+    // Pause video before opening announcement menu
+    if (videoRef.current) {
+      await videoRef.current.pauseAsync();
+    }
+
+    setShowAnnouncementMenu(true);
+  };
+
+  const handlePostAnnouncement = async (announcementVisibility: 'followers_only' | 'public') => {
+    if (!videoUri || !capturedLocation) return;
+
+    // Store videoUri for cleanup
+    const recordedVideoUri = videoUri;
+
+    // Close the announcement menu
+    setShowAnnouncementMenu(false);
+
+    // Pause video before uploading
+    if (videoRef.current) {
+      await videoRef.current.pauseAsync();
+    }
+
+    setIsUploading(true);
+
+    try {
+      logger.log('Starting announcement post process...');
+
+      // Check if user is authenticated
+      const { data: { user } } = await supabase.auth.getUser();
+
+      if (!user) {
+        Alert.alert('Authentication Required', 'Please sign in to post announcements.');
+        setIsUploading(false);
+        return;
+      }
+
+      logger.log('User authenticated:', user.id);
+      logger.log('Using captured location:', capturedLocation.latitude, capturedLocation.longitude);
+
+      logger.log('Starting video upload...');
+      // Upload video to Supabase Storage with compression and thumbnail generation
+      const uploadPromise = uploadVideo(videoUri, user.id);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        setTimeout(() => reject(new Error('Upload timed out after 2 minutes')), 120000);
+      });
+
+      const { videoUrl, thumbnailUrl, filePath } = await Promise.race([uploadPromise, timeoutPromise]);
+      logger.log('Video uploaded successfully');
+
+      logger.log('Creating announcement blip in database...');
+      // Create a public blip - announcements are always public visibility
+      // The announcement visibility determines who sees it in the Explorer page
+      const blipData = await createBlip({
+        video_url: videoUrl,
+        thumbnail_url: thumbnailUrl,
+        latitude: capturedLocation.latitude,
+        longitude: capturedLocation.longitude,
+        duration: recordingTime,
+        visibility: 'public', // Announcements use public blips
+        is_scheduled: false,
+        category_id: selectedCategory || undefined,
+        allow_video_replies: false, // Announcements don't allow video replies
+        is_personalized: false,
+      });
+
+      // Get user's username for the notification
+      const { data: userData } = await supabase
+        .from('users')
+        .select('username')
+        .eq('id', user.id)
+        .single();
+
+      const username = userData?.username || 'Someone';
+
+      // Send announcement notification to followers (don't await - run in background)
+      sendAnnouncementNotification(user.id, username, blipData.id).catch((err) => {
+        logger.error('Failed to send announcement notification:', err);
+      });
+
+      // CLEANUP: Delete original recorded video file
+      try {
+        await FileSystem.deleteAsync(recordedVideoUri, { idempotent: true });
+        logger.log('Cleaned up recorded video file');
+      } catch (cleanupError) {
+        logger.warn('Failed to cleanup recorded video:', cleanupError);
+        // Don't fail the whole operation for cleanup errors
+      }
+
+      // Success haptic feedback
+      try {
+        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (error) {
+        // Haptics may not be available on all devices
+      }
+
+      // Show success message
+      const visibilityText = announcementVisibility === 'followers_only' ? 'your followers' : 'everyone nearby';
+      Alert.alert(
+        'Announcement Posted!',
+        `Your announcement is now visible to ${visibilityText} on the Explorer page.`,
+        [
+          {
+            text: 'OK',
+            onPress: () => {
+              // Navigate back to home
+              router.dismissAll();
+            },
+          },
+        ]
+      );
+
+      logger.log('Announcement created successfully');
+    } catch (error) {
+      logger.error('Error uploading announcement:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+      Alert.alert('Upload Failed', `Failed to post announcement: ${errorMessage}\n\nPlease try again.`);
+      setIsUploading(false);
+      setShowAnnouncementMenu(false);
+    }
   };
 
   const handleRecipientsSelected = (recipientIds: string[]) => {
@@ -456,7 +603,10 @@ export default function RecordScreen() {
   };
 
   const handleScheduleForLater = async () => {
-    if (!videoUri || !selectedPrivacy) return;
+    // For personalized blips, auto-set privacy to public (recipients see it regardless of privacy setting)
+    const privacy = selectedRecipients.length > 0 ? 'public' : selectedPrivacy;
+
+    if (!videoUri || !privacy) return;
 
     // Pause video before navigating
     if (videoRef.current) {
@@ -469,14 +619,18 @@ export default function RecordScreen() {
       params: {
         videoUri,
         recordingTime: recordingTime.toString(),
-        visibility: selectedPrivacy,
+        visibility: privacy,
         categoryId: selectedCategory || undefined,
+        recipientIds: selectedRecipients.length > 0 ? JSON.stringify(selectedRecipients) : undefined,
       },
     });
   };
 
   const handlePostNow = async () => {
-    if (!videoUri || !selectedPrivacy) return;
+    // For personalized blips, auto-set privacy to public (recipients see it regardless of privacy setting)
+    const privacy = selectedRecipients.length > 0 ? 'public' : selectedPrivacy;
+
+    if (!videoUri || !privacy) return;
 
     // Store videoUri for cleanup
     const recordedVideoUri = videoUri;
@@ -527,63 +681,49 @@ export default function RecordScreen() {
       logger.log('File path:', filePath); // For future signed URL implementation
 
       logger.log('Creating blip in database...');
-      // Save blip to database with visibility, category, video replies setting, and personalized flag
+      // Save blip to database with visibility, category, video replies setting, and personalized recipients
+      // The createBlip function now handles recipient insertion automatically
       const blipData = await createBlip({
         video_url: videoUrl,
         thumbnail_url: thumbnailUrl,
         latitude: capturedLocation.latitude,
         longitude: capturedLocation.longitude,
         duration: recordingTime,
-        visibility: selectedPrivacy,
+        visibility: privacy,
         is_scheduled: false,
         category_id: selectedCategory || undefined,
         allow_video_replies: allowVideoReplies,
         is_personalized: selectedRecipients.length > 0,
+        recipient_ids: selectedRecipients.length > 0 ? selectedRecipients : undefined,
       });
 
-      // If there are selected recipients, save them to blip_recipients table
+      // Send notifications to recipients if this is a personalized blip
       if (selectedRecipients.length > 0 && blipData) {
-        logger.log('Saving recipients to blip_recipients table...');
-        const recipientRecords = selectedRecipients.map(recipientId => ({
-          blip_id: blipData.id,
-          recipient_id: recipientId,
-        }));
+        try {
+          // Get current user's data to include username in notification
+          const { data: { user } } = await supabase.auth.getUser();
+          if (user) {
+            const { data: userData } = await supabase
+              .from('users')
+              .select('username')
+              .eq('id', user.id)
+              .single();
 
-        const { error: recipientsError } = await supabase
-          .from('blip_recipients')
-          .insert(recipientRecords);
-
-        if (recipientsError) {
-          logger.error('Error saving recipients:', recipientsError);
-          // Don't fail the whole operation if recipients save fails
-        } else {
-          logger.log('Recipients saved successfully');
-
-          // Send notifications to recipients
-          try {
-            // Get current user's data to include username in notification
-            const { data: { user } } = await supabase.auth.getUser();
-            if (user) {
-              const { data: userData } = await supabase
-                .from('users')
-                .select('username')
-                .eq('id', user.id)
-                .single();
-
-              if (userData?.username) {
-                logger.log('Sending personalized blip notifications...');
-                await sendPersonalizedBlipNotifications(
-                  blipData.id,
-                  user.id,
-                  userData.username,
-                  selectedRecipients
-                );
-              }
+            if (userData?.username) {
+              logger.log('Sending personalized blip notifications...');
+              await sendPersonalizedBlipNotifications(
+                blipData.id,
+                user.id,
+                userData.username,
+                selectedRecipients,
+                capturedLocation.latitude,
+                capturedLocation.longitude
+              );
             }
-          } catch (notifError) {
-            logger.error('Error sending personalized blip notifications:', notifError);
-            // Don't fail the whole operation if notifications fail
           }
+        } catch (notifError) {
+          logger.error('Error sending personalized blip notifications:', notifError);
+          // Don't fail the whole operation if notifications fail
         }
       }
 
@@ -703,40 +843,86 @@ export default function RecordScreen() {
           )}
         </TouchableOpacity>
 
-        {/* Privacy Selection Buttons */}
-        <View style={styles.previewControls}>
-          <TouchableOpacity
-            style={[styles.privacyCard, styles.friendsCard]}
-            onPress={() => handlePrivacySelection('friends_only')}
-            disabled={isUploading}
-            activeOpacity={0.8}
-          >
-            <View style={styles.privacyCardIconContainer}>
-              <Ionicons name="people" size={28} color="#fff" />
-            </View>
-            <View style={styles.privacyCardContent}>
-              <Text style={styles.privacyCardTitle}>Friends Only</Text>
-              <Text style={styles.privacyCardSubtitle}>Share with friends</Text>
-            </View>
-            <Ionicons name="arrow-forward" size={20} color="#fff" style={styles.privacyCardArrow} />
-          </TouchableOpacity>
+        {/* Privacy Selection Buttons - Hidden for personalized blips */}
+        {selectedRecipients.length === 0 ? (
+          <View style={styles.previewControls}>
+            <TouchableOpacity
+              style={[styles.privacyCard, styles.announcementCard]}
+              onPress={handleAnnouncementSelection}
+              disabled={isUploading}
+              activeOpacity={0.8}
+            >
+              <View style={styles.privacyCardIconContainer}>
+                <Ionicons name="megaphone" size={28} color="#fff" />
+              </View>
+              <View style={styles.privacyCardContent}>
+                <Text style={styles.privacyCardTitle}>Post Announcement</Text>
+                <Text style={styles.privacyCardSubtitle}>Explorer page (24 hours)</Text>
+              </View>
+              <Ionicons name="arrow-forward" size={20} color="#fff" style={styles.privacyCardArrow} />
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.privacyCard, styles.publicCard]}
-            onPress={() => handlePrivacySelection('public')}
-            disabled={isUploading}
-            activeOpacity={0.8}
-          >
-            <View style={styles.privacyCardIconContainer}>
-              <Ionicons name="globe" size={28} color="#fff" />
+            <TouchableOpacity
+              style={[styles.privacyCard, styles.personalizedCard]}
+              onPress={handlePersonalizedBlipSelection}
+              disabled={isUploading}
+              activeOpacity={0.8}
+            >
+              <View style={styles.privacyCardIconContainer}>
+                <Ionicons name="paper-plane" size={28} color="#fff" />
+              </View>
+              <View style={styles.privacyCardContent}>
+                <Text style={styles.privacyCardTitle}>Personalized Blip</Text>
+                <Text style={styles.privacyCardSubtitle}>Send to specific people</Text>
+              </View>
+              <Ionicons name="arrow-forward" size={20} color="#fff" style={styles.privacyCardArrow} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.privacyCard, styles.friendsCard]}
+              onPress={() => handlePrivacySelection('friends_only')}
+              disabled={isUploading}
+              activeOpacity={0.8}
+            >
+              <View style={styles.privacyCardIconContainer}>
+                <Ionicons name="people" size={28} color="#fff" />
+              </View>
+              <View style={styles.privacyCardContent}>
+                <Text style={styles.privacyCardTitle}>Friends Only</Text>
+                <Text style={styles.privacyCardSubtitle}>Share with friends</Text>
+              </View>
+              <Ionicons name="arrow-forward" size={20} color="#fff" style={styles.privacyCardArrow} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.privacyCard, styles.publicCard]}
+              onPress={() => handlePrivacySelection('public')}
+              disabled={isUploading}
+              activeOpacity={0.8}
+            >
+              <View style={styles.privacyCardIconContainer}>
+                <Ionicons name="globe" size={28} color="#fff" />
+              </View>
+              <View style={styles.privacyCardContent}>
+                <Text style={styles.privacyCardTitle}>Post Public</Text>
+                <Text style={styles.privacyCardSubtitle}>Share with everyone</Text>
+              </View>
+              <Ionicons name="arrow-forward" size={20} color="#fff" style={styles.privacyCardArrow} />
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={styles.personalizedBlipInfo}>
+            <View style={styles.personalizedBlipIconContainer}>
+              <Ionicons name="paper-plane" size={24} color="#FFD700" />
             </View>
-            <View style={styles.privacyCardContent}>
-              <Text style={styles.privacyCardTitle}>Post Public</Text>
-              <Text style={styles.privacyCardSubtitle}>Share with everyone</Text>
+            <View style={styles.personalizedBlipContent}>
+              <Text style={styles.personalizedBlipTitle}>Personalized Blip</Text>
+              <Text style={styles.personalizedBlipSubtitle}>
+                Will be sent to {selectedRecipients.length} {selectedRecipients.length === 1 ? 'person' : 'people'}
+              </Text>
             </View>
-            <Ionicons name="arrow-forward" size={20} color="#fff" style={styles.privacyCardArrow} />
-          </TouchableOpacity>
-        </View>
+          </View>
+        )}
 
         {/* Post Options Modal */}
         <Modal
@@ -916,6 +1102,92 @@ export default function RecordScreen() {
           currentUserId={currentUserId}
           privacy={selectedPrivacy || 'public'}
         />
+
+        {/* Announcement Visibility Menu Modal */}
+        <Modal
+          visible={showAnnouncementMenu}
+          transparent={true}
+          animationType="slide"
+          onRequestClose={() => setShowAnnouncementMenu(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalContent}>
+              {/* Header */}
+              <View style={styles.modalHeader}>
+                <View style={styles.modalHeaderIconContainer}>
+                  <Ionicons name="megaphone" size={28} color="#FF6B00" />
+                </View>
+                <Text style={styles.modalTitle}>Post Announcement</Text>
+                <Text style={styles.modalSubtitle}>Choose who can see your announcement</Text>
+              </View>
+
+              {/* Announcement Info Banner */}
+              <View style={styles.announcementInfoBanner}>
+                <Ionicons name="information-circle" size={20} color="#FF6B00" />
+                <Text style={styles.announcementInfoText}>
+                  Announcements are visible for 24 hours and appear on the Explorer page
+                </Text>
+              </View>
+
+              {/* Visibility Options */}
+              <View style={styles.announcementOptionsContainer}>
+                <TouchableOpacity
+                  style={[styles.announcementOption, styles.followersOnlyOption]}
+                  onPress={() => handlePostAnnouncement('followers_only')}
+                  disabled={isUploading}
+                  activeOpacity={0.8}
+                >
+                  <View style={styles.announcementOptionIconContainer}>
+                    <Ionicons name="people" size={32} color="#fff" />
+                  </View>
+                  <View style={styles.announcementOptionContent}>
+                    <Text style={styles.announcementOptionTitle}>Post for Followers Only</Text>
+                    <Text style={styles.announcementOptionSubtitle}>
+                      Only your followers can see this announcement
+                    </Text>
+                  </View>
+                  {isUploading ? (
+                    <ActivityIndicator color="#fff" size="small" />
+                  ) : (
+                    <Ionicons name="arrow-forward-circle" size={28} color="#fff" />
+                  )}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.announcementOption, styles.publicOption]}
+                  onPress={() => handlePostAnnouncement('public')}
+                  disabled={isUploading}
+                  activeOpacity={0.8}
+                >
+                  <View style={styles.announcementOptionIconContainer}>
+                    <Ionicons name="earth" size={32} color="#fff" />
+                  </View>
+                  <View style={styles.announcementOptionContent}>
+                    <Text style={styles.announcementOptionTitle}>Post Public</Text>
+                    <Text style={styles.announcementOptionSubtitle}>
+                      Visible to everyone within 20-mile radius
+                    </Text>
+                  </View>
+                  {isUploading ? (
+                    <ActivityIndicator color="#fff" size="small" />
+                  ) : (
+                    <Ionicons name="arrow-forward-circle" size={28} color="#fff" />
+                  )}
+                </TouchableOpacity>
+              </View>
+
+              {/* Cancel Button */}
+              <TouchableOpacity
+                style={styles.cancelButton}
+                onPress={() => setShowAnnouncementMenu(false)}
+                disabled={isUploading}
+                activeOpacity={0.6}
+              >
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
       </View>
     );
   }
@@ -1191,6 +1463,14 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 8,
   },
+  announcementCard: {
+    borderColor: '#FF6B00',
+    backgroundColor: 'rgba(255, 107, 0, 0.3)',
+  },
+  personalizedCard: {
+    borderColor: '#FFD700',
+    backgroundColor: 'rgba(255, 215, 0, 0.3)',
+  },
   friendsCard: {
     borderColor: '#34C759',
     backgroundColor: 'rgba(52, 199, 89, 0.3)',
@@ -1225,6 +1505,40 @@ const styles = StyleSheet.create({
   privacyCardArrow: {
     marginLeft: 8,
     opacity: 0.6,
+  },
+  personalizedBlipInfo: {
+    backgroundColor: 'rgba(255, 215, 0, 0.15)',
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: '#FFD700',
+    padding: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginBottom: 20,
+  },
+  personalizedBlipIconContainer: {
+    width: 56,
+    height: 56,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 215, 0, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  personalizedBlipContent: {
+    flex: 1,
+  },
+  personalizedBlipTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FFD700',
+    marginBottom: 4,
+  },
+  personalizedBlipSubtitle: {
+    fontSize: 13,
+    color: 'rgba(255, 215, 0, 0.8)',
+    fontWeight: '500',
   },
   button: {
     flex: 1,
@@ -1608,5 +1922,73 @@ const styles = StyleSheet.create({
   recipientNames: {
     fontWeight: '700',
     color: '#FF6B9D',
+  },
+  announcementInfoBanner: {
+    backgroundColor: 'rgba(255, 107, 0, 0.15)',
+    borderRadius: 16,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 107, 0, 0.3)',
+  },
+  announcementInfoText: {
+    fontSize: 14,
+    color: '#fff',
+    fontWeight: '500',
+    flex: 1,
+    lineHeight: 20,
+  },
+  announcementOptionsContainer: {
+    gap: 16,
+    marginBottom: 24,
+  },
+  announcementOption: {
+    backgroundColor: '#2C2C2E',
+    borderRadius: 20,
+    padding: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  followersOnlyOption: {
+    borderColor: '#34C759',
+    backgroundColor: 'rgba(52, 199, 89, 0.15)',
+  },
+  publicOption: {
+    borderColor: '#007AFF',
+    backgroundColor: 'rgba(0, 122, 255, 0.15)',
+  },
+  announcementOptionIconContainer: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  announcementOptionContent: {
+    flex: 1,
+  },
+  announcementOptionTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#fff',
+    marginBottom: 6,
+  },
+  announcementOptionSubtitle: {
+    fontSize: 14,
+    color: 'rgba(255, 255, 255, 0.7)',
+    fontWeight: '500',
+    lineHeight: 20,
   },
 });

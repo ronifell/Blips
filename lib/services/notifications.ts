@@ -88,7 +88,8 @@ export async function sendPushNotification(
   userId: string,
   title: string,
   body: string,
-  data?: any
+  data?: any,
+  imageUrl?: string | null
 ): Promise<void> {
   try {
     // Get user's push token
@@ -104,13 +105,18 @@ export async function sendPushNotification(
     }
 
     // Send push notification via Expo Push API
-    const message = {
+    const message: any = {
       to: userData.push_token,
       sound: 'default',
       title,
       body,
       data,
     };
+
+    // Add image to notification if provided (for Android rich notifications)
+    if (imageUrl) {
+      message.image = imageUrl;
+    }
 
     await fetch('https://exp.host/--/api/v2/push/send', {
       method: 'POST',
@@ -138,6 +144,7 @@ export async function sendBlipLikeNotification(
   likerId?: string
 ): Promise<void> {
   let message = `${likerUsername} liked your blip`;
+  let thumbnailUrl: string | null = null;
 
   // Check if this is a personalized blip and if the liker is a recipient
   if (likerId) {
@@ -153,6 +160,21 @@ export async function sendBlipLikeNotification(
       if (recipientData) {
         // This is a personalized blip and the liker is the recipient
         message = `@${likerUsername} liked the blip you left for them`;
+
+        // Fetch thumbnail for personalized blip notifications
+        try {
+          const { data: blipData } = await supabase
+            .from('blips')
+            .select('thumbnail_url')
+            .eq('id', blipId)
+            .single();
+
+          if (blipData?.thumbnail_url) {
+            thumbnailUrl = blipData.thumbnail_url;
+          }
+        } catch (thumbnailError) {
+          logger.log('Could not fetch thumbnail for notification');
+        }
       }
     } catch (error) {
       // If query fails or no match, use default message
@@ -167,7 +189,9 @@ export async function sendBlipLikeNotification(
     {
       type: 'like',
       blipId,
-    }
+      thumbnailUrl,
+    },
+    thumbnailUrl // Pass thumbnail as image parameter
   );
 }
 
@@ -559,23 +583,27 @@ export async function sendPersonalizedBlipNotifications(
   blipId: string,
   creatorId: string,
   creatorUsername: string,
-  recipientIds: string[]
+  recipientIds: string[],
+  latitude?: number,
+  longitude?: number
 ): Promise<void> {
   try {
     logger.log(`Sending personalized blip notifications to ${recipientIds.length} recipients`);
 
     // Send push notifications and create in-app notifications for each recipient
     for (const recipientId of recipientIds) {
-      // Send push notification
+      // Send push notification with improved text and location data
       await sendPushNotification(
         recipientId,
         '💌 Personal Blip for You!',
-        `@${creatorUsername} just dropped a personal blip for you`,
+        `@${creatorUsername} sent you a personal blip! Tap to view`,
         {
           type: 'personalized_blip',
           blipId,
           creatorId,
           creatorUsername,
+          latitude,
+          longitude,
         }
       );
 
@@ -598,5 +626,78 @@ export async function sendPersonalizedBlipNotifications(
   } catch (error) {
     logger.error('Error sending personalized blip notifications:', error);
     // Don't throw - notification failure shouldn't break blip creation
+  }
+}
+
+/**
+ * Send notification when someone sends a direct message
+ */
+export async function sendDirectMessageNotification(
+  recipientId: string,
+  senderUsername: string,
+  conversationId: string,
+  messageId: string
+): Promise<void> {
+  try {
+    await sendPushNotification(
+      recipientId,
+      'you just received a new message',
+      `${senderUsername} sent you a direct message`,
+      {
+        type: 'direct_message',
+        conversationId,
+        messageId,
+        senderUsername,
+      }
+    );
+
+    logger.log('✅ Direct message notification sent successfully');
+  } catch (error) {
+    logger.error('Error sending direct message notification:', error);
+    // Don't throw - notification failure shouldn't break message sending
+  }
+}
+
+/**
+ * Send notification to followers when someone posts an announcement
+ */
+export async function sendAnnouncementNotification(
+  creatorId: string,
+  creatorUsername: string,
+  blipId: string
+): Promise<void> {
+  try {
+    // Get all users who are following the creator
+    const { data: followers } = await supabase
+      .from('followers')
+      .select('follower_id')
+      .eq('following_id', creatorId);
+
+    if (!followers || followers.length === 0) {
+      logger.log('No followers to notify about announcement');
+      return;
+    }
+
+    logger.log(`Sending announcement notifications to ${followers.length} followers`);
+
+    // Send push notification to each follower
+    for (const follower of followers) {
+      await sendPushNotification(
+        follower.follower_id,
+        '📢 New Announcement!',
+        `@${creatorUsername} just posted an announcement`,
+        {
+          type: 'announcement',
+          blipId,
+          creatorId,
+          creatorUsername,
+        }
+      );
+    }
+
+    logger.log('✅ Announcement notifications sent successfully');
+  } catch (error) {
+    logger.error('Error sending announcement notifications:', error);
+    // Don't throw - notification failure shouldn't break announcement posting
   }
 }

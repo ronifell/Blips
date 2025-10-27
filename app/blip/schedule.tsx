@@ -15,6 +15,8 @@ export default function ScheduleScreen() {
   const videoUri = params.videoUri as string;
   const recordingTime = parseInt(params.recordingTime as string);
   const visibility = params.visibility as 'public' | 'friends_only';
+  const categoryId = params.categoryId as string | undefined;
+  const recipientIds: string[] = params.recipientIds ? JSON.parse(params.recipientIds as string) : [];
 
   const [scheduledDate, setScheduledDate] = useState<Date | null>(null);
   const [deleteDate, setDeleteDate] = useState<Date | null>(null);
@@ -68,17 +70,22 @@ export default function ScheduleScreen() {
       const { videoUrl, thumbnailUrl, filePath } = await uploadVideo(videoUri, user.id);
       logger.log('File path:', filePath); // For future signed URL implementation
 
-      // Save scheduled blip to database
+      // Save scheduled blip to database with recipient information
+      // The createBlip function will automatically insert recipients into blip_recipients table
+      // For personalized blips, use public visibility (recipients see it regardless of privacy setting)
       await createBlip({
         video_url: videoUrl,
         thumbnail_url: thumbnailUrl,
         latitude: location.coords.latitude,
         longitude: location.coords.longitude,
         duration: recordingTime,
-        visibility,
+        visibility: recipientIds.length > 0 ? 'public' : visibility,
         scheduled_at: scheduledDate.toISOString(),
         delete_at: deleteDate?.toISOString() || null,
         is_scheduled: true,
+        category_id: categoryId,
+        is_personalized: recipientIds.length > 0,
+        recipient_ids: recipientIds.length > 0 ? recipientIds : undefined,
       });
 
       Alert.alert(

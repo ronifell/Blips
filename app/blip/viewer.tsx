@@ -1145,6 +1145,16 @@ export default function BlipViewer() {
           </TouchableOpacity>
         )}
 
+        {/* Delete button - only show if own blip */}
+        {user?.id === userId && (
+          <TouchableOpacity
+            style={styles.deleteButton}
+            onPress={handleDeleteBlip}
+          >
+            <Text style={styles.deleteButtonText}>🗑️</Text>
+          </TouchableOpacity>
+        )}
+
         {/* Report button - only show if not own blip */}
         {user?.id !== userId && !isAdmin && (
           <TouchableOpacity
@@ -1560,6 +1570,20 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 24,
     fontWeight: 'bold',
+  },
+  deleteButton: {
+    position: 'absolute',
+    top: 60,
+    right: 70,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(220, 38, 38, 0.9)', // Red background for delete
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  deleteButtonText: {
+    fontSize: 20,
   },
   reportButton: {
     position: 'absolute',
