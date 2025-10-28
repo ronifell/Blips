@@ -312,8 +312,8 @@ export default function BlipViewer() {
           ? `${(feet / 5280).toFixed(1)} miles`
           : `${feet}ft`;
 
-        // Determine the required radius - use custom radius for admin drops, otherwise default to 0.75 miles (3960 feet)
-        const requiredRadius = isAdminDrop && dropRadius ? dropRadius : 3960;
+        // Determine the required radius - use custom radius for admin drops, otherwise default to 100ft for initial access
+        const requiredRadius = isAdminDrop && dropRadius ? dropRadius : 100;
 
         // Only check distance if it's NOT the user's own blip AND user is NOT an admin AND NOT remote access
         if (!isOwnBlip && !isAdmin && !isRemoteAccess && feet > requiredRadius) {
@@ -660,11 +660,11 @@ export default function BlipViewer() {
       // Haptics may not be available on all devices
     }
 
-    // Check if user is within 0.75 miles (3960 feet)
-    if (distanceInFeet > 3960) {
+    // Check if user is within 100ft to interact with blip
+    if (distanceInFeet > 100) {
       Alert.alert(
         'Too Far Away',
-        `You must be within 0.75 miles of this blip to send a video reply. You are currently ${distanceInFeet >= 500 ? `${(distanceInFeet / 5280).toFixed(1)} miles` : `${distanceInFeet}ft`} away.`,
+        `You must be within 100ft of this blip to send a video reply. You are currently ${distanceInFeet >= 500 ? `${(distanceInFeet / 5280).toFixed(1)} miles` : `${distanceInFeet}ft`} away.`,
         [{ text: 'OK' }]
       );
       return;
@@ -1251,8 +1251,8 @@ export default function BlipViewer() {
               <Text style={styles.actionCount}>{commentCount}</Text>
             </TouchableOpacity>
 
-            {/* Video Reply button - only for non-owners within 0.75 miles (3960 feet) */}
-            {user?.id !== userId && distanceInFeet <= 3960 && canReply && allowVideoReplies && (
+            {/* Video Reply button - only for non-owners within 100ft */}
+            {user?.id !== userId && distanceInFeet <= 100 && canReply && allowVideoReplies && (
               <TouchableOpacity style={styles.actionButton} onPress={handleVideoReply}>
                 <View style={styles.actionIconContainer}>
                   <Text style={styles.actionIcon}>🎥</Text>
