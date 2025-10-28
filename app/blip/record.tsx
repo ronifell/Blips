@@ -9,7 +9,7 @@ import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
+import Animated, { useSharedValue, useAnimatedStyle, withSpring, runOnJS } from 'react-native-reanimated';
 import { uploadVideo } from '../../lib/services/storage';
 import { createBlip } from '../../lib/services/blips';
 import { createAnnouncement } from '../../lib/services/announcements';
@@ -321,19 +321,15 @@ export default function RecordScreen() {
   const doubleTapGesture = Gesture.Tap()
     .numberOfTaps(2)
     .onEnd(() => {
+      'worklet';
       if (isRecordingRef.current) {
         // Flip camera while recording
-        try {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        } catch (error) {
-          // Haptics may not be available on all devices
-        }
-
-        setFacing(current => (current === 'back' ? 'front' : 'back'));
-        setShowFlipFeedback(true);
+        runOnJS(Haptics.impactAsync)(Haptics.ImpactFeedbackStyle.Medium);
+        runOnJS(setFacing)(current => (current === 'back' ? 'front' : 'back'));
+        runOnJS(setShowFlipFeedback)(true);
 
         // Hide flip feedback after 500ms
-        setTimeout(() => setShowFlipFeedback(false), 500);
+        runOnJS(setTimeout)(() => runOnJS(setShowFlipFeedback)(false), 500);
       }
     });
 
@@ -341,34 +337,38 @@ export default function RecordScreen() {
   const recordButtonGesture = Gesture.Pan()
     .minDistance(0) // Start immediately on touch
     .onStart((event) => {
-      // Store which touch ID started the recording
-      recordingTouchId.current = event.handlerTag;
+      'worklet';
+      // Mark that we're recording
+      recordingTouchId.current = 1;
       startY.current = event.absoluteY;
 
       // Visual feedback
       recordButtonScale.value = withSpring(0.9);
 
-      // Start recording
-      startRecording();
+      // Start recording on JS thread
+      runOnJS(startRecording)();
     })
     .onUpdate((event) => {
+      'worklet';
       if (!isRecordingRef.current) return;
 
       // Update zoom based on vertical drag
       const deltaY = startY.current - event.absoluteY;
       const zoomLevel = Math.max(0, Math.min(1, deltaY / 500));
-      setZoom(zoomLevel);
+      runOnJS(setZoom)(zoomLevel);
     })
     .onEnd(() => {
-      // Only stop if this is the touch that started recording
+      'worklet';
+      // Only stop if we were recording
       if (recordingTouchId.current !== null) {
         recordButtonScale.value = withSpring(1);
-        stopRecording();
-        setZoom(0);
+        runOnJS(stopRecording)();
+        runOnJS(setZoom)(0);
         recordingTouchId.current = null;
       }
     })
     .onFinalize(() => {
+      'worklet';
       // Cleanup in case gesture is cancelled
       if (recordingTouchId.current !== null) {
         recordButtonScale.value = withSpring(1);
