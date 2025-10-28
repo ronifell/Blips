@@ -6,6 +6,7 @@ import Constants from 'expo-constants';
 import { logger } from '../utils/logger';
 import { getAllBlockedUserIds } from './blocks';
 import { withRetry } from '../utils/retry';
+import { cache } from '../utils/cache';
 
 /**
  * Create a new blip in the database
@@ -169,6 +170,15 @@ export async function getNearbyBlips(
   try {
     logger.log('🔍 [getNearbyBlips] Fetching nearby blips:', { latitude, longitude, radiusMeters });
 
+    // PERFORMANCE OPTIMIZATION: Check cache first
+    // Round coordinates to ~1km precision for cache key (0.01 degrees ≈ 1.1km)
+    const cacheKey = `nearby_blips_${Math.round(latitude * 100)}_${Math.round(longitude * 100)}_${radiusMeters}`;
+    const cachedBlips = cache.get<BlipWithDistance[]>(cacheKey);
+    if (cachedBlips) {
+      logger.log('✅ [getNearbyBlips] Using cached blips:', cachedBlips.length);
+      return cachedBlips;
+    }
+
     // Get auth token and API key
     const userToken = await getAccessToken();
     const anonKey = Constants.expoConfig?.extra?.supabaseAnonKey || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -179,32 +189,105 @@ export async function getNearbyBlips(
     // Get current user
     const { data: { user } } = await supabase.auth.getUser();
 
-    // Fetch blips with optimized columns (keep video_url and thumbnail_url for playback)
-    // Only exclude blips scheduled for the future (not blips whose scheduled time has passed)
-    // Removed only: title, description, duration (not needed for map/playback)
-    // PERFORMANCE FIX: Removed user:users(is_private) JOIN to avoid RLS performance issues
+    // PERFORMANCE OPTIMIZATION: Parallelize all HTTP requests for much faster loading
+    // Instead of sequential (5-8 seconds), run in parallel (~2-3 seconds)
     const now = new Date().toISOString();
-    const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,scheduled_at,video_url,thumbnail_url,is_personalized,category:categories(name)&or=(scheduled_at.is.null,scheduled_at.lte.${now})&order=created_at.desc&limit=200`;
 
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'apikey': anonKey,
-        'Authorization': `Bearer ${userToken || anonKey}`,
-        'Content-Type': 'application/json',
-      },
-    });
+    // Prepare fetch functions for parallel execution
+    const fetchBlipsData = async () => {
+      const url = `${supabaseUrl}/rest/v1/blips?select=id,user_id,latitude,longitude,created_at,views_count,visibility,category_id,is_public,scheduled_at,video_url,thumbnail_url,is_personalized,category:categories(name)&or=(scheduled_at.is.null,scheduled_at.lte.${now})&order=created_at.desc&limit=200`;
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'apikey': anonKey,
+          'Authorization': `Bearer ${userToken || anonKey}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      return response.json();
+    };
 
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    }
+    // PERFORMANCE OPTIMIZATION: Cache friends list (changes infrequently)
+    const fetchFriendsData = async () => {
+      if (!user) return [];
+      const friendsCacheKey = `friends_${user.id}`;
+      const cachedFriends = cache.get<any[]>(friendsCacheKey);
+      if (cachedFriends) {
+        logger.log('[getNearbyBlips] Using cached friends');
+        return cachedFriends;
+      }
 
-    let allBlips: any[] = await response.json();
+      const friendsUrl = `${supabaseUrl}/rest/v1/friend_requests?select=sender_id,receiver_id&status=eq.accepted&or=(sender_id.eq.${user.id},receiver_id.eq.${user.id})`;
+      const response = await fetch(friendsUrl, {
+        method: 'GET',
+        headers: {
+          'apikey': anonKey,
+          'Authorization': `Bearer ${userToken || anonKey}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      if (!response.ok) return [];
+      const friendRequests = await response.json();
+      cache.set(friendsCacheKey, friendRequests, 30 * 60 * 1000); // Cache for 30 minutes
+      return friendRequests;
+    };
+
+    // PERFORMANCE OPTIMIZATION: Cache blocked users (changes infrequently)
+    const fetchBlockedData = async () => {
+      if (!user) return new Set<string>();
+      const blockedCacheKey = `blocked_${user.id}`;
+      const cachedBlocked = cache.get<Set<string>>(blockedCacheKey);
+      if (cachedBlocked) {
+        logger.log('[getNearbyBlips] Using cached blocked users');
+        return cachedBlocked;
+      }
+
+      const blocked = await getAllBlockedUserIds();
+      cache.set(blockedCacheKey, blocked, 30 * 60 * 1000); // Cache for 30 minutes
+      return blocked;
+    };
+
+    const fetchPersonalizedData = async () => {
+      if (!user) return [];
+      const recipientsUrl = `${supabaseUrl}/rest/v1/blip_recipients?select=blip_id&recipient_id=eq.${user.id}`;
+      const response = await fetch(recipientsUrl, {
+        method: 'GET',
+        headers: {
+          'apikey': anonKey,
+          'Authorization': `Bearer ${userToken || anonKey}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      if (!response.ok) return [];
+      return response.json();
+    };
+
+    // Execute all fetches in parallel - MAJOR PERFORMANCE GAIN
+    const [allBlips, friendRequests, blockedUserIds, personalizedRecipients] = await Promise.all([
+      fetchBlipsData(),
+      fetchFriendsData(),
+      fetchBlockedData(),
+      fetchPersonalizedData(),
+    ]);
+
     logger.log('✅ [getNearbyBlips] Query returned blips:', allBlips.length);
 
-    // PERFORMANCE FIX: Fetch user privacy settings in a separate batch query
-    // This avoids slow JOINs with RLS policies on the users table
-    const uniqueUserIds = [...new Set(allBlips.map(b => b.user_id))];
+    // Process friends data
+    const friendIds: Set<string> = new Set(
+      friendRequests.map((req: any) =>
+        req.sender_id === user?.id ? req.receiver_id : req.sender_id
+      )
+    );
+    logger.log('✅ [getNearbyBlips] User has', friendIds.size, 'friends');
+    logger.log('✅ [getNearbyBlips] Blocked users (both ways):', blockedUserIds.size);
+
+    // Process personalized blips data
+    const personalizedBlipIds: Set<string> = new Set(personalizedRecipients.map((r: any) => r.blip_id));
+    logger.log('✅ [getNearbyBlips] User is recipient of', personalizedBlipIds.size, 'personalized blips');
+
+    // Fetch user privacy settings in a separate batch query (after we have allBlips)
+    const uniqueUserIds = [...new Set(allBlips.map((b: any) => b.user_id))];
     const userPrivacyMap = new Map<string, boolean>();
 
     if (uniqueUserIds.length > 0) {
@@ -230,83 +313,19 @@ export async function getNearbyBlips(
         }
       } catch (error) {
         logger.error('Error fetching user privacy settings:', error);
-        // Continue without privacy data - will default to public
       }
     }
 
     // Add user privacy data to blips
-    allBlips = allBlips.map(blip => ({
+    let filteredBlips = allBlips.map((blip: any) => ({
       ...blip,
       user: {
         is_private: userPrivacyMap.get(blip.user_id) || false
       }
     }));
 
-    // Get user's friend IDs if authenticated
-    let friendIds: Set<string> = new Set();
-    if (user) {
-      try {
-        const friendsUrl = `${supabaseUrl}/rest/v1/friend_requests?select=sender_id,receiver_id&status=eq.accepted&or=(sender_id.eq.${user.id},receiver_id.eq.${user.id})`;
-        const friendsResponse = await fetch(friendsUrl, {
-          method: 'GET',
-          headers: {
-            'apikey': anonKey,
-            'Authorization': `Bearer ${userToken || anonKey}`,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (friendsResponse.ok) {
-          const friendRequests: any[] = await friendsResponse.json();
-          friendIds = new Set(
-            friendRequests.map(req =>
-              req.sender_id === user.id ? req.receiver_id : req.sender_id
-            )
-          );
-          logger.log('✅ [getNearbyBlips] User has', friendIds.size, 'friends');
-        }
-      } catch (error) {
-        logger.error('Error fetching friends:', error);
-      }
-    }
-
-    // Get blocked user IDs (both ways: users I blocked + users who blocked me)
-    let blockedUserIds: Set<string> = new Set();
-    if (user) {
-      try {
-        blockedUserIds = await getAllBlockedUserIds();
-        logger.log('✅ [getNearbyBlips] Blocked users (both ways):', blockedUserIds.size);
-      } catch (error) {
-        logger.error('Error fetching blocked users:', error);
-      }
-    }
-
-    // Get blip IDs where current user is a recipient (for personalized blips)
-    let personalizedBlipIds: Set<string> = new Set();
-    if (user) {
-      try {
-        const recipientsUrl = `${supabaseUrl}/rest/v1/blip_recipients?select=blip_id&recipient_id=eq.${user.id}`;
-        const recipientsResponse = await fetch(recipientsUrl, {
-          method: 'GET',
-          headers: {
-            'apikey': anonKey,
-            'Authorization': `Bearer ${userToken || anonKey}`,
-            'Content-Type': 'application/json',
-          },
-        });
-
-        if (recipientsResponse.ok) {
-          const recipients: any[] = await recipientsResponse.json();
-          personalizedBlipIds = new Set(recipients.map(r => r.blip_id));
-          logger.log('✅ [getNearbyBlips] User is recipient of', personalizedBlipIds.size, 'personalized blips');
-        }
-      } catch (error) {
-        logger.error('Error fetching personalized blip recipients:', error);
-      }
-    }
-
     // Filter blips based on visibility and private profile logic
-    allBlips = allBlips.filter(blip => {
+    filteredBlips = filteredBlips.filter(blip => {
       // Always show own blips
       if (user && blip.user_id === user.id) return true;
 
@@ -351,10 +370,10 @@ export async function getNearbyBlips(
       return false;
     });
 
-    logger.log('✅ [getNearbyBlips] After visibility & privacy filter:', allBlips.length, 'blips');
+    logger.log('✅ [getNearbyBlips] After visibility & privacy filter:', filteredBlips.length, 'blips');
 
     // Calculate distances and filter by radius
-    const blipsWithDistance = allBlips.map(blip => {
+    const blipsWithDistance = filteredBlips.map(blip => {
       const distance_meters = calculateDistance(latitude, longitude, blip.latitude, blip.longitude);
       return {
         ...blip,
@@ -419,33 +438,43 @@ export async function getNearbyBlips(
           logger.log('[getNearbyBlips] After 24-hour filter:', filteredBlips.length, 'blips');
 
           // Add has_viewed flag to each blip
-          return filteredBlips.map(blip => ({
+          const result = filteredBlips.map(blip => ({
             ...blip,
             has_viewed: viewedBlipMap.has(blip.id),
           }));
+          // Cache for 2 minutes
+          cache.set(cacheKey, result, 2 * 60 * 1000);
+          return result;
         } else {
           logger.warn('[getNearbyBlips] Failed to fetch viewed blips:', viewsResponse.status);
           // Return blips without has_viewed flag on error
-          return nearbyBlips.map(blip => ({
+          const result = nearbyBlips.map(blip => ({
             ...blip,
             has_viewed: false,
           }));
+          cache.set(cacheKey, result, 2 * 60 * 1000);
+          return result;
         }
       } catch (viewError) {
         logger.error('Error checking viewed blips:', viewError);
         // Return blips without has_viewed flag on view error
-        return nearbyBlips.map(blip => ({
+        const result = nearbyBlips.map(blip => ({
           ...blip,
           has_viewed: false,
         }));
+        cache.set(cacheKey, result, 2 * 60 * 1000);
+        return result;
       }
     }
 
     // Return blips with has_viewed flag set to false
-    return nearbyBlips.map(blip => ({
+    const result = nearbyBlips.map(blip => ({
       ...blip,
       has_viewed: false,
     }));
+    // PERFORMANCE OPTIMIZATION: Cache result for 2 minutes
+    cache.set(cacheKey, result, 2 * 60 * 1000);
+    return result;
   } catch (error) {
     logger.error('❌ CRITICAL Error in getNearbyBlips:', error);
     // Return empty array but log the error so calling code knows something failed

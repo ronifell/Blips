@@ -879,13 +879,15 @@ export default function MapScreen() {
           longitudeDelta: 0.01,
         };
 
-        // Update location with accurate GPS position (if different from last known)
+        // PERFORMANCE OPTIMIZATION: Update location with accurate GPS position (if significantly different)
+        // Use 0.01 degree threshold (~1.1km) to avoid unnecessary refetches on small GPS drift
+        // This matches the cache key rounding in getNearbyBlips for consistency
         const hasLocationChanged = !lastKnownLocation ||
-          Math.abs(lastKnownLocation.coords.latitude - currentLocation.coords.latitude) > 0.001 ||
-          Math.abs(lastKnownLocation.coords.longitude - currentLocation.coords.longitude) > 0.001;
+          Math.abs(lastKnownLocation.coords.latitude - currentLocation.coords.latitude) > 0.01 ||
+          Math.abs(lastKnownLocation.coords.longitude - currentLocation.coords.longitude) > 0.01;
 
         if (hasLocationChanged) {
-          logger.log('📍 Updating to accurate GPS position');
+          logger.log('📍 Significant location change detected, updating position and refetching data');
           setLocation(newLocation);
           setUserLocation({ latitude: currentLocation.coords.latitude, longitude: currentLocation.coords.longitude });
 
@@ -897,6 +899,8 @@ export default function MapScreen() {
           ]).catch(error => {
             logger.error('❌ Error updating with accurate location:', error);
           });
+        } else {
+          logger.log('📍 Location change < 1km, skipping refetch (will use cached data)');
         }
 
         // Load user avatar and username in parallel (non-blocking)
