@@ -346,9 +346,10 @@ export default function RecordScreen() {
 
   // Gesture handler for record button - uses Pan to track the specific touch
   const recordButtonGesture = Gesture.Pan()
-    .minDistance(0) // Start immediately on touch
-    .onStart((event) => {
+    .minDistance(0) // Allow tracking from the start
+    .onBegin((event) => {
       'worklet';
+      // onBegin fires immediately on touch down (before any movement)
       // Refs can be modified directly in worklets (no runOnJS needed)
       recordingTouchId.current = 1;
       startY.current = event.absoluteY;
