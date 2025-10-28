@@ -42,7 +42,7 @@ export default ({ config }) => {
       ios: {
         supportsTablet: true,
         bundleIdentifier: "com.blipss.app",
-        buildNumber: "120",
+        buildNumber: "121",
         config: {
           googleMapsApiKey: googleMapsApiKey
         },
@@ -62,7 +62,7 @@ export default ({ config }) => {
           backgroundColor: "#000000"
         },
         package: "com.blipss.app",
-        versionCode: 120,
+        versionCode: 121,
         permissions: [
           "CAMERA",
           "RECORD_AUDIO",
