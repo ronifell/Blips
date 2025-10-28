@@ -208,14 +208,35 @@ export default function ExploreScreen() {
         },
         {
           text: 'Other',
-          onPress: async () => {
-            try {
-              await reportAnnouncement(announcement.id, 'other');
-              Alert.alert('Success', 'Video reported successfully.');
-            } catch (error) {
-              logger.error('Error reporting video:', error);
-              Alert.alert('Error', 'Failed to report video.');
-            }
+          onPress: () => {
+            // Show text input prompt for custom reason
+            Alert.prompt(
+              'Report Details',
+              'Please describe why you are reporting this video:',
+              [
+                {
+                  text: 'Cancel',
+                  style: 'cancel',
+                },
+                {
+                  text: 'Submit',
+                  onPress: async (description) => {
+                    try {
+                      if (!description || description.trim() === '') {
+                        Alert.alert('Error', 'Please provide a description.');
+                        return;
+                      }
+                      await reportAnnouncement(announcement.id, 'other', description.trim());
+                      Alert.alert('Success', 'Video reported successfully.');
+                    } catch (error) {
+                      logger.error('Error reporting video:', error);
+                      Alert.alert('Error', 'Failed to report video.');
+                    }
+                  },
+                },
+              ],
+              'plain-text'
+            );
           },
         },
       ],
