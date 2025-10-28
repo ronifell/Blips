@@ -219,9 +219,11 @@ export default function BlipViewer() {
                 logger.log('⚠️ [viewer.tsx] User is not logged in, cannot track admin drop view');
               }
             } else {
-              // For regular blips, use existing view tracking
-              incrementBlipViews(blipId);
-              trackBlipView(blipId); // Track who viewed this blip
+              // For regular blips, use existing view tracking (skip for admins - incognito mode)
+              if (!isAdmin) {
+                incrementBlipViews(blipId);
+                trackBlipView(blipId); // Track who viewed this blip
+              }
               await loadLikeData();
               await loadCommentCount();
               await loadViewCount();
@@ -356,9 +358,11 @@ export default function BlipViewer() {
               }
             }
           } else {
-            // For regular blips, use existing view tracking
-            incrementBlipViews(blipId);
-            trackBlipView(blipId); // Track who viewed this blip
+            // For regular blips, use existing view tracking (skip for admins - incognito mode)
+            if (!isAdmin) {
+              incrementBlipViews(blipId);
+              trackBlipView(blipId); // Track who viewed this blip
+            }
             await loadLikeData();
             await loadCommentCount();
             await loadViewCount();
