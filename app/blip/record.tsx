@@ -352,6 +352,7 @@ export default function RecordScreen() {
   // Gesture handler for record button - uses Pan to track the specific touch
   const recordButtonGesture = Gesture.Pan()
     .minDistance(0) // Allow tracking from the start
+    .shouldCancelWhenOutside(false) // Don't cancel if finger moves outside
     .onBegin((event) => {
       'worklet';
       // onBegin fires immediately on touch down (before any movement)
@@ -376,29 +377,22 @@ export default function RecordScreen() {
       const zoomLevel = Math.max(0, Math.min(1, deltaY / 500));
       runOnJS(setZoom)(zoomLevel);
     })
-    .onEnd(() => {
-      'worklet';
-      // Only stop if we have a valid touch ID
-      if (recordingTouchId.current !== null && isRecordingRef.current) {
-        recordButtonScale.value = withSpring(1);
-        isRecordingRef.current = false; // Set ref immediately
-        runOnJS(stopRecording)();
-        runOnJS(setZoom)(0);
-        recordingTouchId.current = null;
-      }
-    })
     .onFinalize(() => {
       'worklet';
-      // Cleanup in case gesture is cancelled
+      // ALWAYS runs when gesture ends (cancelled, failed, or succeeded)
       if (recordingTouchId.current !== null) {
         recordButtonScale.value = withSpring(1);
-        isRecordingRef.current = false;
+
+        // Only stop recording if we were actually recording
+        if (isRecordingRef.current) {
+          isRecordingRef.current = false;
+          runOnJS(stopRecording)();
+          runOnJS(setZoom)(0);
+        }
+
         recordingTouchId.current = null;
       }
     });
-
-  // Combine gestures to allow simultaneous double-tap and record
-  const combinedGesture = Gesture.Simultaneous(doubleTapGesture, recordButtonGesture);
 
   // Animated style for record button
   const recordButtonAnimatedStyle = useAnimatedStyle(() => ({
