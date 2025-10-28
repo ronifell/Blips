@@ -325,11 +325,14 @@ export default function RecordScreen() {
       if (isRecordingRef.current) {
         // Flip camera while recording
         runOnJS(Haptics.impactAsync)(Haptics.ImpactFeedbackStyle.Medium);
-        runOnJS(setFacing)(current => (current === 'back' ? 'front' : 'back'));
+        // Flip the camera - pass the new value directly, not a callback
+        runOnJS(setFacing)(facing === 'back' ? 'front' : 'back');
         runOnJS(setShowFlipFeedback)(true);
 
         // Hide flip feedback after 500ms
-        runOnJS(setTimeout)(() => runOnJS(setShowFlipFeedback)(false), 500);
+        runOnJS(setTimeout)(() => {
+          runOnJS(setShowFlipFeedback)(false);
+        }, 500);
       }
     });
 
@@ -338,11 +341,12 @@ export default function RecordScreen() {
     .minDistance(0) // Start immediately on touch
     .onStart((event) => {
       'worklet';
-      // Mark that we're recording
+      // Refs can be modified directly in worklets (no runOnJS needed)
       recordingTouchId.current = 1;
       startY.current = event.absoluteY;
+      isRecordingRef.current = true; // Set ref immediately
 
-      // Visual feedback
+      // Visual feedback (shared values can be modified directly)
       recordButtonScale.value = withSpring(0.9);
 
       // Start recording on JS thread
@@ -350,6 +354,7 @@ export default function RecordScreen() {
     })
     .onUpdate((event) => {
       'worklet';
+      // Check the ref directly (no runOnJS needed for reading refs)
       if (!isRecordingRef.current) return;
 
       // Update zoom based on vertical drag
@@ -359,9 +364,10 @@ export default function RecordScreen() {
     })
     .onEnd(() => {
       'worklet';
-      // Only stop if we were recording
-      if (recordingTouchId.current !== null) {
+      // Only stop if we have a valid touch ID
+      if (recordingTouchId.current !== null && isRecordingRef.current) {
         recordButtonScale.value = withSpring(1);
+        isRecordingRef.current = false; // Set ref immediately
         runOnJS(stopRecording)();
         runOnJS(setZoom)(0);
         recordingTouchId.current = null;
@@ -372,6 +378,7 @@ export default function RecordScreen() {
       // Cleanup in case gesture is cancelled
       if (recordingTouchId.current !== null) {
         recordButtonScale.value = withSpring(1);
+        isRecordingRef.current = false;
         recordingTouchId.current = null;
       }
     });
