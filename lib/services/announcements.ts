@@ -492,23 +492,23 @@ export async function deleteAnnouncement(announcementId: string): Promise<boolea
     }
 
     // Verify ownership before deleting
-    const { data: blip } = await supabase
-      .from('blips')
+    const { data: announcement } = await supabase
+      .from('announcements')
       .select('user_id')
       .eq('id', announcementId)
       .single();
 
-    if (!blip) {
+    if (!announcement) {
       throw new Error('Announcement not found');
     }
 
-    if (blip.user_id !== user.id) {
+    if (announcement.user_id !== user.id) {
       throw new Error('Not authorized to delete this announcement');
     }
 
     // Delete the announcement
     const { error } = await supabase
-      .from('blips')
+      .from('announcements')
       .delete()
       .eq('id', announcementId);
 
