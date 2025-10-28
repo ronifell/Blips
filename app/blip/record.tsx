@@ -56,6 +56,7 @@ export default function RecordScreen() {
   const videoRef = useRef<Video>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const isRecordingRef = useRef(false);
+  const facingRef = useRef<'back' | 'front'>('back'); // Track camera facing for worklets
   const startY = useRef(0);
   const lastTap = useRef<number>(0);
   const countdownTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -109,6 +110,11 @@ export default function RecordScreen() {
       }
     })();
   }, []);
+
+  // Keep facingRef in sync with facing state for worklet access
+  useEffect(() => {
+    facingRef.current = facing;
+  }, [facing]);
 
   // Fetch recipient usernames when post modal opens with selected recipients
   useEffect(() => {
@@ -323,10 +329,12 @@ export default function RecordScreen() {
     .onEnd(() => {
       'worklet';
       if (isRecordingRef.current) {
-        // Flip camera while recording
+        // Flip camera while recording - use ref to get current value in worklet
+        const newFacing = facingRef.current === 'back' ? 'front' : 'back';
+        facingRef.current = newFacing; // Update ref immediately
+
         runOnJS(Haptics.impactAsync)(Haptics.ImpactFeedbackStyle.Medium);
-        // Flip the camera - pass the new value directly, not a callback
-        runOnJS(setFacing)(facing === 'back' ? 'front' : 'back');
+        runOnJS(setFacing)(newFacing);
         runOnJS(setShowFlipFeedback)(true);
 
         // Hide flip feedback after 500ms
