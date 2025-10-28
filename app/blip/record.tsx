@@ -330,25 +330,6 @@ export default function RecordScreen() {
     }, 500);
   };
 
-  // Gesture handler for camera flip (double tap anywhere on screen)
-  const doubleTapGesture = Gesture.Tap()
-    .numberOfTaps(2)
-    .onEnd(() => {
-      'worklet';
-      // Allow double-tap to flip camera anytime (not just while recording)
-      const newFacing = facingRef.current === 'back' ? 'front' : 'back';
-      facingRef.current = newFacing; // Update ref immediately
-
-      runOnJS(Haptics.impactAsync)(Haptics.ImpactFeedbackStyle.Medium);
-      runOnJS(setFacing)(newFacing);
-
-      // Only show feedback if recording
-      if (isRecordingRef.current) {
-        runOnJS(setShowFlipFeedback)(true);
-        runOnJS(hideFlipFeedbackDelayed)();
-      }
-    });
-
   // Gesture handler for record button - uses Pan to track the specific touch
   const recordButtonGesture = Gesture.Pan()
     .minDistance(0) // Allow tracking from the start
@@ -1245,25 +1226,23 @@ export default function RecordScreen() {
       )}
 
       <View style={styles.touchBlocker} pointerEvents="box-none">
-        {/* Double-tap area for camera flip */}
-        <GestureDetector gesture={doubleTapGesture}>
-          <View style={styles.doubleTapArea}>
-            {isRecording && (
-              <View style={styles.recordingIndicator} pointerEvents="none">
-                <View style={styles.recordingDot} />
-                <Text style={styles.recordingText}>
-                  Recording: {recordingTime}s / {maxDuration}s{isVerified ? ' ⭐' : ''}
-                </Text>
-              </View>
-            )}
+        {/* Camera info overlay - no gestures to avoid conflicts */}
+        <View style={styles.doubleTapArea} pointerEvents="none">
+          {isRecording && (
+            <View style={styles.recordingIndicator}>
+              <View style={styles.recordingDot} />
+              <Text style={styles.recordingText}>
+                Recording: {recordingTime}s / {maxDuration}s{isVerified ? ' ⭐' : ''}
+              </Text>
+            </View>
+          )}
 
-            {zoom > 0 && (
-              <View style={styles.zoomIndicator} pointerEvents="none">
-                <Text style={styles.zoomText}>{(zoom * 10).toFixed(1)}x</Text>
-              </View>
-            )}
-          </View>
-        </GestureDetector>
+          {zoom > 0 && (
+            <View style={styles.zoomIndicator}>
+              <Text style={styles.zoomText}>{(zoom * 10).toFixed(1)}x</Text>
+            </View>
+          )}
+        </View>
 
         {/* Record button with gesture handler */}
         <GestureDetector gesture={recordButtonGesture}>
