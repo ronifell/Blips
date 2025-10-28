@@ -464,7 +464,7 @@ interface VideoItemProps {
   onFollow: (announcement: Announcement, index: number) => void;
   videoRef: (ref: Video | null) => void;
   showSwipeHint: boolean;
-  hintOpacity: Animated.SharedValue<number>;
+  hintOpacity: SharedValue<number>;
   currentUserId: string | null;
   isDeleting: boolean;
 }
