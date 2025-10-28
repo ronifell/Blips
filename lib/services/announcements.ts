@@ -254,7 +254,7 @@ export async function toggleAnnouncementLike(announcementId: string): Promise<bo
 export async function reportAnnouncement(
   announcementId: string,
   reason: string,
-  description?: string
+  details?: string
 ): Promise<boolean> {
   try {
     const { data: { user } } = await supabase.auth.getUser();
@@ -270,7 +270,7 @@ export async function reportAnnouncement(
           announcement_id: announcementId,
           reporter_id: user.id,
           reason,
-          description: description || null,
+          details: details || null,
         },
       ]);
 
