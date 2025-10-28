@@ -335,16 +335,16 @@ export default function RecordScreen() {
     .numberOfTaps(2)
     .onEnd(() => {
       'worklet';
+      // Allow double-tap to flip camera anytime (not just while recording)
+      const newFacing = facingRef.current === 'back' ? 'front' : 'back';
+      facingRef.current = newFacing; // Update ref immediately
+
+      runOnJS(Haptics.impactAsync)(Haptics.ImpactFeedbackStyle.Medium);
+      runOnJS(setFacing)(newFacing);
+
+      // Only show feedback if recording
       if (isRecordingRef.current) {
-        // Flip camera while recording - use ref to get current value in worklet
-        const newFacing = facingRef.current === 'back' ? 'front' : 'back';
-        facingRef.current = newFacing; // Update ref immediately
-
-        runOnJS(Haptics.impactAsync)(Haptics.ImpactFeedbackStyle.Medium);
-        runOnJS(setFacing)(newFacing);
         runOnJS(setShowFlipFeedback)(true);
-
-        // Hide flip feedback after 500ms
         runOnJS(hideFlipFeedbackDelayed)();
       }
     });
