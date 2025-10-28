@@ -323,6 +323,13 @@ export default function RecordScreen() {
     }
   };
 
+  // Helper function to hide flip feedback after delay
+  const hideFlipFeedbackDelayed = () => {
+    setTimeout(() => {
+      setShowFlipFeedback(false);
+    }, 500);
+  };
+
   // Gesture handler for camera flip (double tap anywhere on screen)
   const doubleTapGesture = Gesture.Tap()
     .numberOfTaps(2)
@@ -338,9 +345,7 @@ export default function RecordScreen() {
         runOnJS(setShowFlipFeedback)(true);
 
         // Hide flip feedback after 500ms
-        runOnJS(setTimeout)(() => {
-          runOnJS(setShowFlipFeedback)(false);
-        }, 500);
+        runOnJS(hideFlipFeedbackDelayed)();
       }
     });
 
