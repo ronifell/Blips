@@ -3,6 +3,7 @@ import { AuthProvider } from '../lib/contexts/AuthContext';
 import { DarkModeProvider, useDarkMode } from '../lib/contexts/DarkModeContext';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useNotificationHandler } from '../lib/hooks/useNotificationHandler';
 
 // Root navigation layout
@@ -30,14 +31,16 @@ function RootLayoutNav() {
 
 export default function RootLayout() {
   return (
-    <SafeAreaProvider>
-      <ErrorBoundary>
-        <AuthProvider>
-          <DarkModeProvider>
-            <RootLayoutNav />
-          </DarkModeProvider>
-        </AuthProvider>
-      </ErrorBoundary>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ErrorBoundary>
+          <AuthProvider>
+            <DarkModeProvider>
+              <RootLayoutNav />
+            </DarkModeProvider>
+          </AuthProvider>
+        </ErrorBoundary>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

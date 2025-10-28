@@ -8,6 +8,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { useSharedValue, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { uploadVideo } from '../../lib/services/storage';
 import { createBlip } from '../../lib/services/blips';
 import { createAnnouncement } from '../../lib/services/announcements';
@@ -26,7 +28,7 @@ export default function RecordScreen() {
   const [recordingTime, setRecordingTime] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [facing, setFacing] = useState<'back' | 'front'>('front');
+  const [facing, setFacing] = useState<'back' | 'front'>('back');
   const [zoom, setZoom] = useState(0);
   const [selectedPrivacy, setSelectedPrivacy] = useState<'public' | 'friends_only' | null>(null);
   const [showPostOptionsModal, setShowPostOptionsModal] = useState(false);
@@ -57,6 +59,10 @@ export default function RecordScreen() {
   const startY = useRef(0);
   const lastTap = useRef<number>(0);
   const countdownTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const recordingTouchId = useRef<number | null>(null); // Track which finger is recording
+
+  // Shared values for reanimated
+  const recordButtonScale = useSharedValue(1);
 
   // Request camera and microphone permissions immediately on mount
   useEffect(() => {
@@ -311,46 +317,72 @@ export default function RecordScreen() {
     }
   };
 
-  const handlePressIn = (evt: any) => {
-    startY.current = evt.nativeEvent.pageY;
-    startRecording();
-  };
+  // Gesture handler for camera flip (double tap anywhere on screen)
+  const doubleTapGesture = Gesture.Tap()
+    .numberOfTaps(2)
+    .onEnd(() => {
+      if (isRecordingRef.current) {
+        // Flip camera while recording
+        try {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        } catch (error) {
+          // Haptics may not be available on all devices
+        }
 
-  const handlePressOut = () => {
-    stopRecording();
-    setZoom(0);
-  };
+        setFacing(current => (current === 'back' ? 'front' : 'back'));
+        setShowFlipFeedback(true);
 
-  const handleTouchMove = (evt: any) => {
-    if (!isRecordingRef.current) return;
-    const deltaY = startY.current - evt.nativeEvent.pageY;
-    const zoomLevel = Math.max(0, Math.min(1, deltaY / 500));
-    setZoom(zoomLevel);
-  };
-
-  const handleScreenDoubleTap = async () => {
-    const now = Date.now();
-    const DOUBLE_TAP_DELAY = 500;
-
-    if (now - lastTap.current < DOUBLE_TAP_DELAY && isRecordingRef.current) {
-      // Flip camera while recording
-      try {
-        await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-      } catch (error) {
-        // Haptics may not be available on all devices
+        // Hide flip feedback after 500ms
+        setTimeout(() => setShowFlipFeedback(false), 500);
       }
+    });
 
-      setFacing(current => (current === 'back' ? 'front' : 'back'));
-      setShowFlipFeedback(true);
+  // Gesture handler for record button - uses Pan to track the specific touch
+  const recordButtonGesture = Gesture.Pan()
+    .minDistance(0) // Start immediately on touch
+    .onStart((event) => {
+      // Store which touch ID started the recording
+      recordingTouchId.current = event.handlerTag;
+      startY.current = event.absoluteY;
 
-      // Hide flip feedback after 500ms
-      setTimeout(() => setShowFlipFeedback(false), 500);
+      // Visual feedback
+      recordButtonScale.value = withSpring(0.9);
 
-      lastTap.current = 0;
-    } else {
-      lastTap.current = now;
-    }
-  };
+      // Start recording
+      startRecording();
+    })
+    .onUpdate((event) => {
+      if (!isRecordingRef.current) return;
+
+      // Update zoom based on vertical drag
+      const deltaY = startY.current - event.absoluteY;
+      const zoomLevel = Math.max(0, Math.min(1, deltaY / 500));
+      setZoom(zoomLevel);
+    })
+    .onEnd(() => {
+      // Only stop if this is the touch that started recording
+      if (recordingTouchId.current !== null) {
+        recordButtonScale.value = withSpring(1);
+        stopRecording();
+        setZoom(0);
+        recordingTouchId.current = null;
+      }
+    })
+    .onFinalize(() => {
+      // Cleanup in case gesture is cancelled
+      if (recordingTouchId.current !== null) {
+        recordButtonScale.value = withSpring(1);
+        recordingTouchId.current = null;
+      }
+    });
+
+  // Combine gestures to allow simultaneous double-tap and record
+  const combinedGesture = Gesture.Simultaneous(doubleTapGesture, recordButtonGesture);
+
+  // Animated style for record button
+  const recordButtonAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: recordButtonScale.value }],
+  }));
 
   // Flash/Torch toggle handler
   const toggleFlash = async () => {
@@ -1198,39 +1230,34 @@ export default function RecordScreen() {
       )}
 
       <View style={styles.touchBlocker} pointerEvents="box-none">
-        <TouchableOpacity
-          activeOpacity={1}
-          onPress={handleScreenDoubleTap}
-          style={styles.doubleTapArea}
-        >
-          {isRecording && (
-            <View style={styles.recordingIndicator} pointerEvents="none">
-              <View style={styles.recordingDot} />
-              <Text style={styles.recordingText}>
-                Recording: {recordingTime}s / {maxDuration}s{isVerified ? ' ⭐' : ''}
-              </Text>
-            </View>
-          )}
+        {/* Double-tap area for camera flip */}
+        <GestureDetector gesture={doubleTapGesture}>
+          <View style={styles.doubleTapArea}>
+            {isRecording && (
+              <View style={styles.recordingIndicator} pointerEvents="none">
+                <View style={styles.recordingDot} />
+                <Text style={styles.recordingText}>
+                  Recording: {recordingTime}s / {maxDuration}s{isVerified ? ' ⭐' : ''}
+                </Text>
+              </View>
+            )}
 
-          {zoom > 0 && (
-            <View style={styles.zoomIndicator} pointerEvents="none">
-              <Text style={styles.zoomText}>{(zoom * 10).toFixed(1)}x</Text>
-            </View>
-          )}
-        </TouchableOpacity>
-
-        <View
-          style={styles.controls}
-          onStartShouldSetResponder={() => true}
-          onMoveShouldSetResponder={() => true}
-          onResponderGrant={handlePressIn}
-          onResponderMove={handleTouchMove}
-          onResponderRelease={handlePressOut}
-        >
-          <View style={styles.recordButton}>
-            <View style={[styles.recordButtonInner, isRecording && styles.recordingActive]} />
+            {zoom > 0 && (
+              <View style={styles.zoomIndicator} pointerEvents="none">
+                <Text style={styles.zoomText}>{(zoom * 10).toFixed(1)}x</Text>
+              </View>
+            )}
           </View>
-        </View>
+        </GestureDetector>
+
+        {/* Record button with gesture handler */}
+        <GestureDetector gesture={recordButtonGesture}>
+          <Animated.View style={[styles.controls, recordButtonAnimatedStyle]}>
+            <View style={styles.recordButton}>
+              <View style={[styles.recordButtonInner, isRecording && styles.recordingActive]} />
+            </View>
+          </Animated.View>
+        </GestureDetector>
 
         <TouchableOpacity
           style={styles.backButton}
