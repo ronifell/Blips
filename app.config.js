@@ -1,8 +1,15 @@
+import dotenv from 'dotenv';
+dotenv.config();  // This loads variables from the .env file
+
 export default ({ config }) => {
   // Get environment variables - fail fast if missing
   const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
   const googleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
+
+  // const supabaseUrl = "https://obtsdsztblemlbvcrcdy.supabase.co";
+  // const supabaseAnonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9idHNkc3p0YmxlbWxidmNyY2R5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTk2MDMwMjcsImV4cCI6MjA3NTE3OTAyN30.j0OJw4QuRRnbGvNj8rQ40OV8gZgGaahSP-I2MB6c8nQ";
+  // const googleMapsApiKey = "AIzaSyA3ctp1Waczjq5VJZp-rO0I1eRa916I_8s";
 
   // Validate required environment variables
   const missingVars = [];
@@ -38,6 +45,11 @@ export default ({ config }) => {
         image: "./assets/splash-icon.png",
         resizeMode: "contain",
         backgroundColor: "#000000"
+      },
+      updates: {
+      "enabled": true,
+      "checkAutomatically": "ON_ERROR_RECOVERY",
+      "fallbackToCacheTimeout": 0
       },
       ios: {
         supportsTablet: true,
@@ -115,12 +127,19 @@ export default ({ config }) => {
       extra: {
         router: {},
         eas: {
-          projectId: "67a1d326-8f61-441b-98b7-c9dae7774c5f"
+          "projectId": "5c4ffdcc-9216-48f4-b4bb-4bdedc9ea4b9"
+          //projectId: "67a1d326-8f61-441b-98b7-c9dae7774c5f"
         },
         supabaseUrl: supabaseUrl,
         supabaseAnonKey: supabaseAnonKey,
         googleMapsApiKey: googleMapsApiKey
-      }
+      },
+      runtimeVersion: {
+        policy: "appVersion",
+      },
+      updates: {
+        url: "https://u.expo.dev/5c4ffdcc-9216-48f4-b4bb-4bdedc9ea4b9",
+      },
     }
   };
 };

@@ -1808,7 +1808,7 @@ export default function MapScreen() {
       },
     });
   };
-
+// npx eas update --branch preview --message "New test update"
   if (errorMsg) {
     return (
       <View style={[styles.container, styles.centerContent]}>
@@ -1832,8 +1832,15 @@ export default function MapScreen() {
                   setErrorMsg('Location permission denied');
                 }
               } catch (error) {
+                // const testLocation = {
+                //   latitude: 37.379545,
+                //   longitude: -122.258390,
+                //   latitudeDelta: 0.01,
+                //   longitudeDelta: 0.01,
+                // };
+                // setLocation(testLocation)
                 logger.error('Error retrying location:', error);
-                setErrorMsg('Failed to get location. Please try again.');
+                setErrorMsg('111111Failed to get location. Please try again.');
               }
             })();
           }}
