@@ -1215,7 +1215,7 @@ export default function MapScreen() {
   // Subscribe to real-time blip changes (for scheduled blips becoming active)
   // Uses 3-second debounce to prevent rapid-fire refetches and reduce database egress
   useEffect(() => {
-    // if (!location) return;
+    if (!location) return;
 
     const blipsChannel = supabase
       .channel('blips_updates')
@@ -1866,14 +1866,14 @@ export default function MapScreen() {
     );
   }
 
-  // if (!location) {
-  //   return (
-  //     <View style={[styles.container, styles.centerContent]}>
-  //       <ActivityIndicator size="large" color="#FF6B9D" />
-  //       <Text style={styles.loadingText}>Loading map...</Text>
-  //     </View>
-  //   );
-  // }
+  if (!location) {
+    return (
+      <View style={[styles.container, styles.centerContent]}>
+        <ActivityIndicator size="large" color="#FF6B9D" />
+        <Text style={styles.loadingText}>Loading map...</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
