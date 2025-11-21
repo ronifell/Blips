@@ -480,7 +480,7 @@ export default function ProfileScreen() {
         });
       }
     } catch (error) {
-      logger.error('Error getting location:', error);
+      // logger.error('Error getting location:', error);
     }
   };
 

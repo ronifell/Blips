@@ -801,11 +801,11 @@ export default function MapScreen() {
       try {
         // Request location permission
         let { status } = await Location.requestForegroundPermissionsAsync();
-        if (status !== 'granted') {
-          setErrorMsg('Permission to access location was denied');
-          Alert.alert('Permission Denied', 'Location permission is required to use Blipss');
-          return;
-        }
+        // if (status !== 'granted') {
+        //   setErrorMsg('Permission to access location was denied');
+        //   Alert.alert('Permission Denied', 'Location permission is required to use Blipss');
+        //   return;
+        // }
 
         // PERFORMANCE FIX: Get last known position immediately (fast, < 100ms)
         // This shows the map instantly while we wait for accurate GPS
@@ -1001,7 +1001,7 @@ export default function MapScreen() {
           logger.log('📍 Skipping location watcher in dev mode (using test location)');
         }
       } catch (error) {
-        logger.error('Error getting location:', error);
+        // logger.error('Error getting location:', error);
         setErrorMsg('Failed to get current location');
       }
     })();
@@ -1215,7 +1215,7 @@ export default function MapScreen() {
   // Subscribe to real-time blip changes (for scheduled blips becoming active)
   // Uses 3-second debounce to prevent rapid-fire refetches and reduce database egress
   useEffect(() => {
-    if (!location) return;
+    // if (!location) return;
 
     const blipsChannel = supabase
       .channel('blips_updates')
@@ -1809,53 +1809,53 @@ export default function MapScreen() {
     });
   };
 // npx eas update --branch preview --message "New test update"
-  if (errorMsg) {
-    return (
-      <View style={[styles.container, styles.centerContent]}>
-        <Text style={styles.errorIcon}>📍</Text>
-        <Text style={styles.errorText}>{errorMsg}</Text>
-        <Text style={styles.errorSubtext}>
-          Please check your location permissions in Settings
-        </Text>
-        <TouchableOpacity
-          style={styles.retryButton}
-          onPress={() => {
-            setErrorMsg(null);
-            // Reload location permissions
-            (async () => {
-              try {
-                const { status } = await Location.requestForegroundPermissionsAsync();
-                if (status === 'granted') {
-                  const loc = await Location.getCurrentPositionAsync({});
-                  setLocation(loc.coords as any);
-                } else {
-                  setErrorMsg('Location permission denied');
-                }
-              } catch (error) {
-                // const testLocation = {
-                //   latitude: 37.379545,
-                //   longitude: -122.258390,
-                //   latitudeDelta: 0.01,
-                //   longitudeDelta: 0.01,
-                // };
-                // setLocation(testLocation)
-                logger.error('Error retrying location:', error);
-                setErrorMsg('111111Failed to get location. Please try again.');
-              }
-            })();
-          }}
-        >
-          <Text style={styles.retryButtonText}>Retry</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.retryButton, { backgroundColor: '#666', marginTop: 10 }]}
-          onPress={() => router.back()}
-        >
-          <Text style={styles.retryButtonText}>Go Back</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
+  // if (errorMsg) {
+  //   return (
+  //     <View style={[styles.container, styles.centerContent]}>
+  //       <Text style={styles.errorIcon}>📍</Text>
+  //       <Text style={styles.errorText}>{errorMsg}</Text>
+  //       <Text style={styles.errorSubtext}>
+  //         Please check your location permissions in Settings
+  //       </Text>
+  //       <TouchableOpacity
+  //         style={styles.retryButton}
+  //         onPress={() => {
+  //           setErrorMsg(null);
+  //           // Reload location permissions
+  //           (async () => {
+  //             try {
+  //               const { status } = await Location.requestForegroundPermissionsAsync();
+  //               if (status === 'granted') {
+  //                 const loc = await Location.getCurrentPositionAsync({});
+  //                 setLocation(loc.coords as any);
+  //               } else {
+  //                 setErrorMsg('Location permission denied');
+  //               }
+  //             } catch (error) {
+  //               // const testLocation = {
+  //               //   latitude: 37.379545,
+  //               //   longitude: -122.258390,
+  //               //   latitudeDelta: 0.01,
+  //               //   longitudeDelta: 0.01,
+  //               // };
+  //               // setLocation(testLocation)
+  //               logger.error('Error retrying location:', error);
+  //               setErrorMsg('111111Failed to get location. Please try again.');
+  //             }
+  //           })();
+  //         }}
+  //       >
+  //         <Text style={styles.retryButtonText}>Retry</Text>
+  //       </TouchableOpacity>
+  //       <TouchableOpacity
+  //         style={[styles.retryButton, { backgroundColor: '#666', marginTop: 10 }]}
+  //         onPress={() => router.back()}
+  //       >
+  //         <Text style={styles.retryButtonText}>Go Back</Text>
+  //       </TouchableOpacity>
+  //     </View>
+  //   );
+  // }
 
   if (!user) {
     return (
@@ -1866,14 +1866,14 @@ export default function MapScreen() {
     );
   }
 
-  if (!location) {
-    return (
-      <View style={[styles.container, styles.centerContent]}>
-        <ActivityIndicator size="large" color="#FF6B9D" />
-        <Text style={styles.loadingText}>Loading map...</Text>
-      </View>
-    );
-  }
+  // if (!location) {
+  //   return (
+  //     <View style={[styles.container, styles.centerContent]}>
+  //       <ActivityIndicator size="large" color="#FF6B9D" />
+  //       <Text style={styles.loadingText}>Loading map...</Text>
+  //     </View>
+  //   );
+  // }
 
   return (
     <View style={styles.container}>
