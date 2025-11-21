@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -33,24 +33,47 @@ export default function PeopleSearchScreen() {
   const [searchResults, setSearchResults] = useState<UserResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [suggestedUsers, setSuggestedUsers] = useState<UserResult[]>([]);
+  const [blockedUserIds, setBlockedUserIds] = useState<Set<string>>(new Set());
+  const searchTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
+  // Cache blocked users on mount
   useEffect(() => {
+    loadBlockedUsers();
     loadSuggestedUsers();
   }, []);
 
+  // Debounced search
   useEffect(() => {
+    if (searchTimeoutRef.current) {
+      clearTimeout(searchTimeoutRef.current);
+    }
+
     if (searchQuery.trim().length > 0) {
-      searchUsers(searchQuery);
+      searchTimeoutRef.current = setTimeout(() => {
+        searchUsers(searchQuery);
+      }, 300); // 300ms debounce
     } else {
       setSearchResults([]);
     }
+
+    return () => {
+      if (searchTimeoutRef.current) {
+        clearTimeout(searchTimeoutRef.current);
+      }
+    };
   }, [searchQuery]);
+
+  const loadBlockedUsers = async () => {
+    try {
+      const blockedIds = await getAllBlockedUserIds();
+      setBlockedUserIds(blockedIds);
+    } catch (error) {
+      logger.error('Error loading blocked users:', error);
+    }
+  };
 
   const loadSuggestedUsers = async () => {
     try {
-      // Get blocked user IDs (both ways)
-      const blockedUserIds = await getAllBlockedUserIds();
-
       // Load some random users or popular users as suggestions
       const { data } = await supabase
         .from('users')
@@ -71,9 +94,6 @@ export default function PeopleSearchScreen() {
   const searchUsers = async (query: string) => {
     setIsSearching(true);
     try {
-      // Get blocked user IDs (both ways)
-      const blockedUserIds = await getAllBlockedUserIds();
-
       const { data, error } = await supabase
         .from('users')
         .select('id, username, display_name, avatar_url, bio, is_verified')
@@ -86,7 +106,7 @@ export default function PeopleSearchScreen() {
         return;
       }
 
-      // Filter out blocked users (both ways)
+      // Filter out blocked users (use cached blockedUserIds)
       const filteredData = (data || []).filter(u => !blockedUserIds.has(u.id));
       setSearchResults(filteredData);
     } catch (error) {

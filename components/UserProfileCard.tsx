@@ -27,7 +27,7 @@ interface UserProfileCardProps {
   rank?: number;
 }
 
-export const UserProfileCard: React.FC<UserProfileCardProps> = ({ user, rank }) => {
+export const UserProfileCard: React.FC<UserProfileCardProps> = React.memo(({ user, rank }) => {
   const router = useRouter();
 
   const handlePress = () => {
@@ -182,7 +182,7 @@ export const UserProfileCard: React.FC<UserProfileCardProps> = ({ user, rank }) 
       </LinearGradient>
     </TouchableOpacity>
   );
-};
+});
 
 const styles = StyleSheet.create({
   card: {

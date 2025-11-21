@@ -70,9 +70,11 @@ export default function NotificationsScreen() {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadNotifications();
-    await loadFriendRequestCount();
-    await loadVideoReplyGroups();
+    await Promise.all([
+      loadNotifications(),
+      loadFriendRequestCount(),
+      loadVideoReplyGroups()
+    ]);
     setRefreshing(false);
   };
 
@@ -133,48 +135,135 @@ export default function NotificationsScreen() {
     try {
       setIsLoading(true);
       setLoadError(null);
-      // Get follows
-      const { data: follows, error: followsError } = await supabase
-        .from('followers')
-        .select(`
-          id,
-          created_at,
-          follower_id,
-          users!followers_follower_id_fkey (username, avatar_url, is_verified)
-        `)
-        .eq('following_id', user.id)
-        .order('created_at', { ascending: false })
-        .limit(20);
+      
+      // Get user's blip and comment IDs first (in parallel)
+      const [userBlipIds, userCommentIds] = await Promise.all([
+        getUserBlipIds(),
+        getUserCommentIds()
+      ]);
 
-      if (followsError) {
-        logger.error('Error fetching follows:', followsError);
-      }
-
-      // Get user's blip IDs first
-      const userBlipIds = await getUserBlipIds();
-
-      // Get likes only if user has blips
-      let likes = null;
-      if (userBlipIds.length > 0) {
-        const { data: likesData, error: likesError } = await supabase
-          .from('blip_likes')
+      // Batch fetch all notification types in parallel
+      const queries = [
+        // Get follows
+        supabase
+          .from('followers')
           .select(`
             id,
             created_at,
-            user_id,
+            follower_id,
+            users!followers_follower_id_fkey (username, avatar_url, is_verified)
+          `)
+          .eq('following_id', user.id)
+          .order('created_at', { ascending: false })
+          .limit(20),
+      ];
+
+      // Add likes query only if user has blips
+      if (userBlipIds.length > 0) {
+        queries.push(
+          supabase
+            .from('blip_likes')
+            .select(`
+              id,
+              created_at,
+              user_id,
+              blip_id,
+              users (username, avatar_url, is_verified),
+              blips (thumbnail_url, video_url)
+            `)
+            .in('blip_id', userBlipIds)
+            .order('created_at', { ascending: false })
+            .limit(20)
+        );
+
+        queries.push(
+          supabase
+            .from('blip_comments')
+            .select(`
+              id,
+              created_at,
+              user_id,
+              blip_id,
+              content,
+              parent_comment_id,
+              users!blip_comments_user_id_fkey (username, avatar_url, is_verified),
+              blips!blip_comments_blip_id_fkey (thumbnail_url, video_url)
+            `)
+            .in('blip_id', userBlipIds)
+            .neq('user_id', user.id)
+            .order('created_at', { ascending: false })
+            .limit(20)
+        );
+      }
+
+      // Add comment likes query only if user has comments
+      if (userCommentIds.length > 0) {
+        queries.push(
+          supabase
+            .from('blip_comment_likes')
+            .select(`
+              id,
+              created_at,
+              user_id,
+              comment_id,
+              users (username, avatar_url, is_verified),
+              blip_comments!blip_comment_likes_comment_id_fkey (
+                blip_id,
+                content,
+                blips!blip_comments_blip_id_fkey (thumbnail_url, video_url)
+              )
+            `)
+            .in('comment_id', userCommentIds)
+            .order('created_at', { ascending: false })
+            .limit(20)
+        );
+      }
+
+      // Add owner-engaged notifications query
+      queries.push(
+        supabase
+          .from('owner_engaged_notifications')
+          .select(`
+            id,
+            created_at,
+            owner_id,
             blip_id,
-            users (username, avatar_url, is_verified),
+            comment_id,
+            action_type,
+            users!owner_engaged_notifications_owner_id_fkey (username, avatar_url, is_verified),
             blips (thumbnail_url, video_url)
           `)
-          .in('blip_id', userBlipIds)
+          .eq('user_id', user.id)
           .order('created_at', { ascending: false })
-          .limit(20);
+          .limit(20)
+      );
 
-        if (likesError) {
-          logger.error('Error fetching likes:', likesError);
-        } else {
-          likes = likesData;
-        }
+      // Execute all queries in parallel
+      const results = await Promise.all(queries);
+      
+      const follows = results[0]?.data;
+      let likes = null;
+      let comments = null;
+      let commentLikes = null;
+      let ownerEngagedNotifs = null;
+
+      let resultIndex = 1;
+      if (userBlipIds.length > 0) {
+        likes = results[resultIndex]?.data;
+        resultIndex++;
+        comments = results[resultIndex]?.data;
+        resultIndex++;
+      }
+      
+      if (userCommentIds.length > 0) {
+        commentLikes = results[resultIndex]?.data;
+        resultIndex++;
+      }
+      
+      ownerEngagedNotifs = results[resultIndex]?.data;
+
+      if (results[0]?.error) {
+        logger.error('Error fetching follows:', results[0].error);
       }
 
       // Combine and sort notifications
@@ -202,33 +291,6 @@ export default function NotificationsScreen() {
         });
       });
 
-      // Get comments on user's blips
-      let comments = null;
-      if (userBlipIds.length > 0) {
-        const { data: commentsData, error: commentsError } = await supabase
-          .from('blip_comments')
-          .select(`
-            id,
-            created_at,
-            user_id,
-            blip_id,
-            content,
-            parent_comment_id,
-            users!blip_comments_user_id_fkey (username, avatar_url, is_verified),
-            blips!blip_comments_blip_id_fkey (thumbnail_url, video_url)
-          `)
-          .in('blip_id', userBlipIds)
-          .neq('user_id', user.id)
-          .order('created_at', { ascending: false })
-          .limit(20);
-
-        if (commentsError) {
-          logger.error('Error fetching comments:', commentsError);
-        } else {
-          comments = commentsData;
-        }
-      }
-
       // Add comment notifications
       comments?.forEach((comment: any) => {
         allNotifications.push({
@@ -244,35 +306,6 @@ export default function NotificationsScreen() {
         });
       });
 
-      // Get comment likes (likes on user's comments)
-      const userCommentIds = await getUserCommentIds();
-      let commentLikes = null;
-      if (userCommentIds.length > 0) {
-        const { data: commentLikesData, error: commentLikesError } = await supabase
-          .from('blip_comment_likes')
-          .select(`
-            id,
-            created_at,
-            user_id,
-            comment_id,
-            users (username, avatar_url, is_verified),
-            blip_comments!blip_comment_likes_comment_id_fkey (
-              blip_id,
-              content,
-              blips!blip_comments_blip_id_fkey (thumbnail_url, video_url)
-            )
-          `)
-          .in('comment_id', userCommentIds)
-          .order('created_at', { ascending: false })
-          .limit(20);
-
-        if (commentLikesError) {
-          logger.error('Error fetching comment likes:', commentLikesError);
-        } else {
-          commentLikes = commentLikesData;
-        }
-      }
-
       // Add comment like notifications
       commentLikes?.forEach((commentLike: any) => {
         allNotifications.push({
@@ -287,27 +320,6 @@ export default function NotificationsScreen() {
           comment_content: commentLike.blip_comments?.content,
         });
       });
-
-      // Get owner-engaged notifications
-      const { data: ownerEngagedNotifs, error: ownerEngagedError } = await supabase
-        .from('owner_engaged_notifications')
-        .select(`
-          id,
-          created_at,
-          owner_id,
-          blip_id,
-          comment_id,
-          action_type,
-          users!owner_engaged_notifications_owner_id_fkey (username, avatar_url, is_verified),
-          blips (thumbnail_url, video_url)
-        `)
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-        .limit(20);
-
-      if (ownerEngagedError) {
-        logger.error('Error fetching owner-engaged notifications:', ownerEngagedError);
-      }
 
       // Add owner-engaged notifications
       ownerEngagedNotifs?.forEach((notif: any) => {

@@ -13,7 +13,7 @@ interface CategoryCardProps {
   index?: number;
 }
 
-export default function CategoryCard({ category, onPress, onOpenInMap, onDelete, index = 0 }: CategoryCardProps) {
+const CategoryCard = React.memo(function CategoryCard({ category, onPress, onOpenInMap, onDelete, index = 0 }: CategoryCardProps) {
   const isLocked = category.is_locked === true;
 
   // Get professional gradient colors (auto-migrates old pastel colors)
@@ -90,7 +90,9 @@ export default function CategoryCard({ category, onPress, onOpenInMap, onDelete,
       </LinearGradient>
     </TouchableOpacity>
   );
-}
+});
+
+export default CategoryCard;
 
 // Helper function to adjust color brightness
 function adjustColorBrightness(hex: string, percent: number): string {

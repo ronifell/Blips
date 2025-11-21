@@ -74,8 +74,8 @@ function formatDate(dateString: string): string {
   return date.getFullYear().toString();
 }
 
-// BlipCard component with thumbnail preview and peak functionality
-function BlipCard({ blip, isOwnProfile }: { blip: UserBlip; isOwnProfile: boolean }) {
+// BlipCard component with thumbnail preview and peak functionality (memoized to prevent re-renders)
+const BlipCard = React.memo(function BlipCard({ blip, isOwnProfile }: { blip: UserBlip; isOwnProfile: boolean }) {
   const router = useRouter();
   const previewVideoRef = useRef<Video>(null);
   const [showPreview, setShowPreview] = useState(false);
@@ -257,7 +257,7 @@ function BlipCard({ blip, isOwnProfile }: { blip: UserBlip; isOwnProfile: boolea
       )}
     </>
   );
-}
+});
 
 interface UserProfile {
   id: string;
@@ -469,7 +469,7 @@ export default function ProfileScreen() {
     getUserLocation();
   }, [userId]);
 
-  const getUserLocation = async () => {
+  const getUserLocation = useCallback(async () => {
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status === 'granted') {
@@ -480,9 +480,9 @@ export default function ProfileScreen() {
         });
       }
     } catch (error) {
-      // logger.error('Error getting location:', error);
+      logger.error('Error getting location:', error);
     }
-  };
+  }, []);
 
   // Check if user has an active announcement (for own profile only)
   const checkActiveAnnouncement = useCallback(async () => {
@@ -516,7 +516,7 @@ export default function ProfileScreen() {
     }, [checkActiveAnnouncement])
   );
 
-  const loadProfileData = async () => {
+  const loadProfileData = useCallback(async () => {
     logger.log('🔐 Loading profile for userId:', userId);
     setIsLoading(true);
     setLoadError(null);
@@ -771,7 +771,7 @@ export default function ProfileScreen() {
       setLoadError('An unexpected error occurred. Please try again.');
       setIsLoading(false);
     }
-  };
+  }, [userId, currentUser]);
 
   const handleAddFriend = async () => {
     if (!currentUser) return;

@@ -26,8 +26,6 @@ import {
 } from '../../lib/services/messages';
 import { logger } from '@/lib/utils/logger';
 import { EmptyState } from '@/components/EmptyState';
-// Temporarily disabled - will work after EAS build completes
-// import Swipeable from 'react-native-gesture-handler/Swipeable';
 
 type TabType = 'messages' | 'requests';
 
@@ -68,7 +66,7 @@ export default function MessagesScreen() {
     };
   }, [user]);
 
-  const loadConversations = async () => {
+  const loadConversations = useCallback(async () => {
     try {
       setIsLoading(true);
       const { conversations: convos, requests: reqs } = await getUserConversations();
@@ -79,35 +77,34 @@ export default function MessagesScreen() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
 
-  const loadUnreadCount = async () => {
+  const loadUnreadCount = useCallback(async () => {
     const count = await getTotalUnreadCount();
     setTotalUnreadCount(count);
-  };
+  }, []);
 
-  const onRefresh = async () => {
+  const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await loadConversations();
-    await loadUnreadCount();
+    await Promise.all([loadConversations(), loadUnreadCount()]);
     setRefreshing(false);
-  };
+  }, [loadConversations, loadUnreadCount]);
 
-  const handleAcceptRequest = async (conversationId: string) => {
+  const handleAcceptRequest = useCallback(async (conversationId: string) => {
     const success = await acceptMessageRequest(conversationId);
     if (success) {
       loadConversations();
     }
-  };
+  }, [loadConversations]);
 
-  const handleDeclineRequest = async (conversationId: string) => {
+  const handleDeclineRequest = useCallback(async (conversationId: string) => {
     const success = await declineMessageRequest(conversationId);
     if (success) {
       loadConversations();
     }
-  };
+  }, [loadConversations]);
 
-  const handleDeleteConversation = (conversationId: string, username: string) => {
+  const handleDeleteConversation = useCallback((conversationId: string, username: string) => {
     Alert.alert(
       'Delete Conversation',
       `Delete conversation with ${username}? This cannot be undone.`,
@@ -127,7 +124,7 @@ export default function MessagesScreen() {
         },
       ]
     );
-  };
+  }, [loadConversations]);
 
   const getTimeAgo = (dateString: string) => {
     const date = new Date(dateString);
@@ -312,7 +309,10 @@ export default function MessagesScreen() {
     </View>
   );
 
-  const displayList = activeTab === 'messages' ? conversations : requests;
+  const displayList = useMemo(() => 
+    activeTab === 'messages' ? conversations : requests, 
+    [activeTab, conversations, requests]
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: isDarkMode ? '#1A1A1A' : '#F5F5F5' }]}>

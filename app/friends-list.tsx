@@ -60,25 +60,28 @@ export default function FriendsListScreen() {
       setIsLoading(true);
       setLoadError(null);
 
-      // Get users that this user follows
-      const { data: following, error: followingError } = await supabase
-        .from('followers')
-        .select('following_id')
-        .eq('follower_id', userId);
+      // Batch query: Get both following and followers in parallel
+      const [followingResult, followersResult] = await Promise.all([
+        supabase
+          .from('followers')
+          .select('following_id')
+          .eq('follower_id', userId),
+        supabase
+          .from('followers')
+          .select('follower_id')
+          .eq('following_id', userId)
+      ]);
 
-      if (followingError) {
-        throw followingError;
+      if (followingResult.error) {
+        throw followingResult.error;
       }
 
-      // Get users that follow this user
-      const { data: followersData, error: followersError } = await supabase
-        .from('followers')
-        .select('follower_id')
-        .eq('following_id', userId);
-
-      if (followersError) {
-        throw followersError;
+      if (followersResult.error) {
+        throw followersResult.error;
       }
+
+      const following = followingResult.data;
+      const followersData = followersResult.data;
 
       if (!following || !followersData || following.length === 0 || followersData.length === 0) {
         setFriends([]);

@@ -15,7 +15,7 @@ interface CategoryCardProps {
   index?: number;
 }
 
-export default function CategoryCardRedesigned({
+const CategoryCardRedesigned = React.memo(function CategoryCardRedesigned({
   category,
   onPress,
   onOpenInMap,
@@ -235,7 +235,9 @@ export default function CategoryCardRedesigned({
       </TouchableOpacity>
     </Animated.View>
   );
-}
+});
+
+export default CategoryCardRedesigned;
 
 const styles = StyleSheet.create({
   container: {

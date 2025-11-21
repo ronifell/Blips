@@ -29,6 +29,14 @@ import { getUnreadCounts } from '../lib/services/notifications_optimized';
 import { darkMapStyle, customDarkMapStyle, retroWaveMapStyle, MapStyleType, isDaytime } from '../lib/mapStyles';
 import { Video, ResizeMode } from 'expo-av';
 
+// Google's headquarters fallback location (Mountain View, CA)
+const FALLBACK_GOOGLE_LOCATION = {
+  latitude: 37.422,
+  longitude: -122.084,
+  latitudeDelta: 0.05,
+  longitudeDelta: 0.05,
+};
+
 // Helper to get environment variables (works in both dev and production)
 const getGoogleMapsApiKey = (): string => {
   const extraConfig = Constants.expoConfig?.extra;
@@ -533,8 +541,8 @@ export default function MapScreen() {
   // Use shared dark mode context
   const { mapStyle, setMapStyle, isDarkMode: isUIDarkMode } = useDarkMode();
 
-  // Get custom map style based on selection
-  const getMapStyle = () => {
+  // Get custom map style based on selection (memoized to prevent re-renders)
+  const getMapStyle = useMemo(() => {
     // Handle auto mode - switch based on time of day
     if (mapStyle === 'auto') {
       return isDaytime() ? undefined : customDarkMapStyle;
@@ -550,7 +558,7 @@ export default function MapScreen() {
       default:
         return undefined; // Standard Google Maps style
     }
-  };
+  }, [mapStyle]);
 
   // Get map style display name
   const getMapStyleName = (style: MapStyleType): string => {
@@ -564,8 +572,8 @@ export default function MapScreen() {
     return styleNames[style];
   };
 
-  // Cycle through map styles
-  const cycleMapStyle = () => {
+  // Cycle through map styles (memoized to prevent recreation)
+  const cycleMapStyle = useCallback(() => {
     const styles: MapStyleType[] = ['auto', 'standard', 'dark', 'custom', 'retro'];
     const currentIndex = styles.indexOf(mapStyle);
     const nextIndex = (currentIndex + 1) % styles.length;
@@ -592,7 +600,7 @@ export default function MapScreen() {
     mapStyleIndicatorTimeout.current = setTimeout(() => {
       setShowMapStyleIndicator(false);
     }, 2000);
-  };
+  }, [mapStyle, setMapStyle]);
 
   // DEBUG: Check what config is actually loaded
   const debugConfig = useMemo(() => {
@@ -798,14 +806,43 @@ export default function MapScreen() {
         return;
       }
 
+      const tryGetLocation = async (retryCount = 0): Promise<Location.LocationObject | null> => {
+        try {
+          logger.log(`📍 Attempting to get location (attempt ${retryCount + 1}/2)...`);
+          const currentLocation = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced,
+            timeInterval: 5000,
+            distanceInterval: 0,
+          });
+          return currentLocation;
+        } catch (error) {
+          logger.error(`❌ Failed to get location (attempt ${retryCount + 1}/2):`, error);
+          if (retryCount < 1) {
+            logger.log('🔄 Retrying location request...');
+            await new Promise(resolve => setTimeout(resolve, 2000));
+            return tryGetLocation(retryCount + 1);
+          }
+          return null;
+        }
+      };
+
       try {
         // Request location permission
         let { status } = await Location.requestForegroundPermissionsAsync();
-        // if (status !== 'granted') {
-        //   setErrorMsg('Permission to access location was denied');
-        //   Alert.alert('Permission Denied', 'Location permission is required to use Blipss');
-        //   return;
-        // }
+
+        if (status !== 'granted') {
+          logger.log('⚠️ Location permission denied, using Google fallback location');
+          Alert.alert(
+            'Location Access',
+            'Location permission denied. Using Google headquarters as default location. You can enable location access in Settings.',
+            [{ text: 'OK' }]
+          );
+          setLocation(FALLBACK_GOOGLE_LOCATION);
+          setUserLocation({ latitude: FALLBACK_GOOGLE_LOCATION.latitude, longitude: FALLBACK_GOOGLE_LOCATION.longitude });
+          fetchNearbyBlips(FALLBACK_GOOGLE_LOCATION.latitude, FALLBACK_GOOGLE_LOCATION.longitude);
+          setErrorMsg(null);
+          return;
+        }
 
         // PERFORMANCE FIX: Get last known position immediately (fast, < 100ms)
         // This shows the map instantly while we wait for accurate GPS
@@ -852,11 +889,24 @@ export default function MapScreen() {
           });
         }
 
-        // PERFORMANCE FIX: Get accurate location in background using Balanced accuracy
+        // PERFORMANCE FIX: Get accurate location in background using Balanced accuracy with retry
         // This is faster than High accuracy and good enough for most use cases
-        let currentLocation = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced, // Changed from High to Balanced for faster response
-        });
+        let currentLocation = await tryGetLocation();
+
+        // If location fetch failed after retry, use Google fallback location
+        if (!currentLocation) {
+          logger.log('⚠️ Failed to get user location after retry, using Google fallback location');
+          Alert.alert(
+            'Location Unavailable',
+            'Unable to access your location. Using Google headquarters as default location. You can search for your area or enable location services.',
+            [{ text: 'OK' }]
+          );
+          setLocation(FALLBACK_GOOGLE_LOCATION);
+          setUserLocation({ latitude: FALLBACK_GOOGLE_LOCATION.latitude, longitude: FALLBACK_GOOGLE_LOCATION.longitude });
+          fetchNearbyBlips(FALLBACK_GOOGLE_LOCATION.latitude, FALLBACK_GOOGLE_LOCATION.longitude);
+          setErrorMsg(null);
+          return;
+        }
 
         logger.log('📍 Current location from GPS:', currentLocation.coords.latitude, currentLocation.coords.longitude);
 
@@ -1001,8 +1051,17 @@ export default function MapScreen() {
           logger.log('📍 Skipping location watcher in dev mode (using test location)');
         }
       } catch (error) {
-        // logger.error('Error getting location:', error);
-        setErrorMsg('Failed to get current location');
+        logger.error('❌ Unexpected error getting location:', error);
+        logger.log('⚠️ Using Google fallback location due to error');
+        Alert.alert(
+          'Location Error',
+          'An error occurred while accessing location. Using Google headquarters as default location.',
+          [{ text: 'OK' }]
+        );
+        setLocation(FALLBACK_GOOGLE_LOCATION);
+        setUserLocation({ latitude: FALLBACK_GOOGLE_LOCATION.latitude, longitude: FALLBACK_GOOGLE_LOCATION.longitude });
+        fetchNearbyBlips(FALLBACK_GOOGLE_LOCATION.latitude, FALLBACK_GOOGLE_LOCATION.longitude);
+        setErrorMsg(null);
       }
     })();
 
@@ -1256,7 +1315,7 @@ export default function MapScreen() {
 
   // Removed polling interval - relying solely on real-time subscription for scheduled blips
 
-  const loadUserAvatar = async () => {
+  const loadUserAvatar = useCallback(async () => {
     if (user) {
       logger.log('🔐 [loadUserAvatar] Loading avatar for user:', user.id);
       const { data, error } = await supabase
@@ -1292,38 +1351,38 @@ export default function MapScreen() {
     } else {
       logger.log('❌ [loadUserAvatar] No authenticated user');
     }
-  };
+  }, [user]);
 
-  const loadRelationships = async () => {
+  const loadRelationships = useCallback(async () => {
     if (!user) return;
 
     try {
-      // Load friends
-      const { data: friendRequests } = await supabase
-        .from('friend_requests')
-        .select('sender_id, receiver_id')
-        .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
-        .eq('status', 'accepted');
+      // Batch query: Load friends and following in parallel
+      const [friendRequestsResult, followingResult] = await Promise.all([
+        supabase
+          .from('friend_requests')
+          .select('sender_id, receiver_id')
+          .or(`sender_id.eq.${user.id},receiver_id.eq.${user.id}`)
+          .eq('status', 'accepted'),
+        supabase
+          .from('followers')
+          .select('following_id')
+          .eq('follower_id', user.id)
+      ]);
 
-      const friends = friendRequests?.map(req =>
+      const friends = friendRequestsResult.data?.map(req =>
         req.sender_id === user.id ? req.receiver_id : req.sender_id
       ) || [];
       setFriendIds(friends);
 
-      // Load following
-      const { data: following } = await supabase
-        .from('followers')
-        .select('following_id')
-        .eq('follower_id', user.id);
-
-      const followingList = following?.map(f => f.following_id) || [];
+      const followingList = followingResult.data?.map(f => f.following_id) || [];
       setFollowingIds(followingList);
 
       logger.log('👥 Loaded relationships - Friends:', friends.length, 'Following:', followingList.length);
     } catch (error) {
       logger.error('Error loading relationships:', error);
     }
-  };
+  }, [user]);
 
   // Batch load like counts when cluster opens
   useEffect(() => {
@@ -1461,7 +1520,7 @@ export default function MapScreen() {
     }
   };
 
-  const loadUnreadCount = async () => {
+  const loadUnreadCount = useCallback(async () => {
     if (!user) return;
 
     try {
@@ -1471,7 +1530,7 @@ export default function MapScreen() {
     } catch (error) {
       logger.error('Error loading unread count:', error);
     }
-  };
+  }, [user]);
 
   const fetchNearbyBlips = useCallback(async (lat: number, lng: number) => {
     setIsLoadingBlips(true);
@@ -1808,54 +1867,6 @@ export default function MapScreen() {
       },
     });
   };
-// npx eas update --branch preview --message "New test update"
-  // if (errorMsg) {
-  //   return (
-  //     <View style={[styles.container, styles.centerContent]}>
-  //       <Text style={styles.errorIcon}>📍</Text>
-  //       <Text style={styles.errorText}>{errorMsg}</Text>
-  //       <Text style={styles.errorSubtext}>
-  //         Please check your location permissions in Settings
-  //       </Text>
-  //       <TouchableOpacity
-  //         style={styles.retryButton}
-  //         onPress={() => {
-  //           setErrorMsg(null);
-  //           // Reload location permissions
-  //           (async () => {
-  //             try {
-  //               const { status } = await Location.requestForegroundPermissionsAsync();
-  //               if (status === 'granted') {
-  //                 const loc = await Location.getCurrentPositionAsync({});
-  //                 setLocation(loc.coords as any);
-  //               } else {
-  //                 setErrorMsg('Location permission denied');
-  //               }
-  //             } catch (error) {
-  //               // const testLocation = {
-  //               //   latitude: 37.379545,
-  //               //   longitude: -122.258390,
-  //               //   latitudeDelta: 0.01,
-  //               //   longitudeDelta: 0.01,
-  //               // };
-  //               // setLocation(testLocation)
-  //               logger.error('Error retrying location:', error);
-  //               setErrorMsg('111111Failed to get location. Please try again.');
-  //             }
-  //           })();
-  //         }}
-  //       >
-  //         <Text style={styles.retryButtonText}>Retry</Text>
-  //       </TouchableOpacity>
-  //       <TouchableOpacity
-  //         style={[styles.retryButton, { backgroundColor: '#666', marginTop: 10 }]}
-  //         onPress={() => router.back()}
-  //       >
-  //         <Text style={styles.retryButtonText}>Go Back</Text>
-  //       </TouchableOpacity>
-  //     </View>
-  //   );
-  // }
 
   if (!user) {
     return (
@@ -1881,7 +1892,7 @@ export default function MapScreen() {
         ref={mapRef}
         style={styles.map}
         provider={PROVIDER_GOOGLE}
-        customMapStyle={getMapStyle()}
+        customMapStyle={getMapStyle}
         initialRegion={location}
         showsUserLocation={!__DEV__}
         showsMyLocationButton={false}

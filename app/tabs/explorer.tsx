@@ -141,10 +141,13 @@ export default function ExploreScreen() {
       const data = await getNearbyAnnouncements(
         userLocation.latitude,
         userLocation.longitude,
-        20,
+        10, // Reduced batch size for faster loading
         announcements.length
       );
-      setAnnouncements(prev => [...prev, ...data]);
+      
+      if (data.length > 0) {
+        setAnnouncements(prev => [...prev, ...data]);
+      }
     } catch (error) {
       logger.error('Error loading more announcements:', error);
     } finally {
@@ -348,13 +351,17 @@ export default function ExploreScreen() {
       const newIndex = viewableItems[0].index || 0;
       setCurrentIndex(newIndex);
 
-      // Pause all videos except the current one
+      // Pause all videos except the current one and adjacent ones
       videoRefs.current.forEach((video, key) => {
         const videoIndex = announcements.findIndex(a => a.id === key);
-        if (videoIndex !== newIndex) {
-          video.pauseAsync();
-        } else {
-          video.playAsync();
+        // Keep current and adjacent videos (for smooth scrolling)
+        const isAdjacent = Math.abs(videoIndex - newIndex) <= 1;
+        
+        if (videoIndex === newIndex) {
+          video.playAsync().catch(err => logger.error('Error playing video:', err));
+        } else if (!isAdjacent) {
+          // Pause videos that are not adjacent to save memory
+          video.pauseAsync().catch(err => logger.error('Error pausing video:', err));
         }
       });
     }
